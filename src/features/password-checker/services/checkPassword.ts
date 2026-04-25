@@ -1,0 +1,92 @@
+import type { PasswordCheckResult, SecurityIssue, StrengthLevel } from '../types'
+import { calculateEntropy, calculateDiversity } from '../utils/entropy'
+import { calculatePatternScore, isCommonPassword } from '../utils/patterns'
+import { calculateCrackTimes } from '../utils/crackTime'
+
+// Tentukan level berdasarkan skor akhir
+function getStrengthLevel(score: number): StrengthLevel {
+  if (score < 40) return 'weak'
+  if (score < 70) return 'moderate'
+  return 'strong'
+}
+
+// Hasilkan daftar temuan (max 3)
+function generateIssues(password: string, score: number): SecurityIssue[] {
+  const issues: SecurityIssue[] = []
+  const lower = password.toLowerCase()
+
+  // Masalah kritis
+  if (isCommonPassword(password)) {
+    issues.push({ type: 'bad', text: 'Password ini ada di daftar password yang paling sering bocor' })
+  }
+  if (password.length < 8) {
+    issues.push({ type: 'bad', text: `Terlalu pendek (${password.length} karakter) — minimal 8` })
+  }
+  if (/qwerty|asdf|1234/.test(lower)) {
+    issues.push({ type: 'bad', text: 'Mengandung pola keyboard yang mudah ditebak' })
+  }
+
+  // Peringatan
+  if (password.length >= 8 && password.length < 12) {
+    issues.push({ type: 'warn', text: `Panjang sedang (${password.length} karakter) — idealnya 16+` })
+  }
+  if (/19\d{2}|20[0-2]\d/.test(password)) {
+    issues.push({ type: 'warn', text: 'Mengandung pola tahun — mudah ditebak penyerang' })
+  }
+  if (!/[^a-zA-Z0-9]/.test(password)) {
+    issues.push({ type: 'warn', text: 'Tidak ada karakter spesial — tambahkan simbol untuk keamanan ekstra' })
+  }
+
+  // Pujian (hanya kalau strong)
+  if (score >= 70) {
+    if (password.length >= 16) {
+      issues.push({ type: 'good', text: `Panjang sangat baik (${password.length} karakter)` })
+    }
+    if (/[^a-zA-Z0-9]/.test(password)) {
+      issues.push({ type: 'good', text: 'Karakter spesial terdeteksi' })
+    }
+    if (/[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password)) {
+      issues.push({ type: 'good', text: 'Kombinasi huruf besar, kecil, dan angka bagus' })
+    }
+  }
+
+  return issues.slice(0, 3)
+}
+
+// Fungsi utama — ini yang akan dipanggil dari UI
+export function analyzePassword(password: string): PasswordCheckResult {
+  // Hitung 3 metrik (masing-masing 0-100)
+  const entropyRaw   = calculateEntropy(password)
+  const entropyScore = Math.min(100, (entropyRaw / 80) * 100)
+  const diversity    = calculateDiversity(password)
+  const pattern      = calculatePatternScore(password)
+
+  // Skor akhir: rata-rata berbobot
+  const score = Math.round(
+    entropyScore * 0.40 +   // 40% — entropy paling penting
+    diversity    * 0.25 +   // 25% — keberagaman karakter
+    pattern      * 0.35     // 35% — menghindari pola
+  )
+
+  const state = getStrengthLevel(score)
+
+  const levelText = {
+    weak:     'WEAK SECURITY LEVEL',
+    moderate: 'MODERATE SECURITY LEVEL',
+    strong:   'STRONG SECURITY LEVEL',
+  }[state]
+
+  return {
+    password,
+    score,
+    state,
+    levelText,
+    metrics: {
+      entropy:   Math.round(entropyScore),
+      diversity: Math.round(diversity),
+      pattern:   Math.round(pattern),
+    },
+    crackTimes: calculateCrackTimes(password),
+    issues:     generateIssues(password, score),
+  }
+}

@@ -1,0 +1,108 @@
+import { useState, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import HeroSection from '@/features/password-checker/components/HeroSection'
+import PasswordInput from '@/features/password-checker/components/PasswordInput'
+import ResultCard from '@/features/password-checker/components/ResultCard'
+import SuccessOverlay from '@/features/password-checker/components/SuccessOverlay'
+import HardeningTiers from '@/features/password-checker/components/HardeningTiers'
+import { usePasswordStrength } from '@/features/password-checker/hooks/usePasswordStrength'
+import { generateHardenedAlternatives } from '@/features/password-checker/utils/harden'
+import type { HardenedAlternatives } from '@/features/password-checker/types'
+import ShareModal from '@/features/password-checker/components/ShareModal'
+
+function Home() {
+  const navigate = useNavigate()
+  const { result, analyze, reset } = usePasswordStrength()
+
+  const [showSuccess, setShowSuccess] = useState(false)
+  const [prevScore, setPrevScore] = useState(0)
+  const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
+  const [showShare, setShowShare] = useState(false)
+
+  function handleAnalyze(password: string) {
+    const newResult = analyze(password)
+    if (!newResult) return
+
+    // Trigger success overlay kalau upgrade weak → strong
+    if (result?.state === 'weak' && newResult.state === 'strong') {
+      setPrevScore(result.score)
+      setShowSuccess(true)
+    }
+
+    // Generate hardening alternatives
+    // Hanya tampilkan kalau password tidak strong
+    if (newResult.state !== 'strong') {
+      setAlternatives(generateHardenedAlternatives(password))
+    } else {
+      setAlternatives(null)
+    }
+  }
+
+  // Regenerate alternatives dengan password yang sama
+  const handleRegenerate = useCallback(() => {
+    if (!result) return
+    setAlternatives(generateHardenedAlternatives(result.password))
+  }, [result])
+
+  // "Test it" — analisa password alternatif, scroll ke atas
+  function handleTestPassword(password: string) {
+    handleAnalyze(password)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function handleReset() {
+    reset()
+    setAlternatives(null)
+    setShowSuccess(false)
+  }
+
+  return (
+    <section className="mx-auto max-w-6xl px-8 py-24">
+      <HeroSection />
+
+      <PasswordInput
+        onAnalyze={handleAnalyze}
+        isLoading={false}
+      />
+
+      {result && (
+        <>
+          <ResultCard
+            result={result}
+            onReset={handleReset}
+            onOpenWorkshop={() =>
+              navigate(`/technology?from=${encodeURIComponent(result.password)}`)
+            }
+            onShare={() => setShowShare(true)}
+          />
+
+          {/* Hardening tiers — hanya muncul kalau password tidak strong */}
+          {alternatives && (
+            <HardeningTiers
+              alternatives={alternatives}
+              onRegenerate={handleRegenerate}
+              onTestPassword={handleTestPassword}
+            />
+          )}
+        </>
+      )}
+
+      <SuccessOverlay
+        show={showSuccess}
+        fromScore={prevScore}
+        toScore={result?.score ?? 0}
+        onClose={() => setShowSuccess(false)}
+      />
+
+      {result && (
+      <ShareModal
+        show={showShare}
+        result={result}
+        onClose={() => setShowShare(false)}
+      />
+      )}
+    </section>
+  )
+}
+
+export default Home

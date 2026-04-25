@@ -1,0 +1,16 @@
+.technology {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 64px 20px;
+}
+
+.technology__title {
+  font-size: 40px;
+  color: var(--text-h);
+  margin: 0 0 16px;
+}
+
+.technology__subtitle {
+  color: var(--text);
+  margin: 0;
+}
