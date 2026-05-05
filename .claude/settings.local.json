@@ -1,7 +1,15 @@
 {
   "permissions": {
     "allow": [
-      "Bash(npm run *)"
+      "Bash(npm run *)",
+      "Bash(Get-ChildItem -Path \"e:\\\\COOLYEAH\\\\TRACE KULIAH\\\\Skripsi\" -Recurse -Force)",
+      "Bash(Select-Object -Property FullName, PSIsContainer)",
+      "Bash(Sort-Object FullName)",
+      "Bash(Get-ChildItem -Path \"e:\\\\COOLYEAH\\\\TRACE KULIAH\\\\Skripsi\\\\src\" -Recurse -Directory)",
+      "Bash(Select-Object -ExpandProperty FullName)",
+      "Bash(Sort-Object)",
+      "Bash(Get-ChildItem -Path \"e:\\\\COOLYEAH\\\\TRACE KULIAH\\\\Skripsi\" -Recurse -Directory -Name)",
+      "Bash(awk 'BEGIN {FS=\"/\"} {for\\(i=0;i<NF-1;i++\\) printf \"  \"; print $NF}')"
     ]
   }
 }

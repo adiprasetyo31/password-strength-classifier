@@ -66,7 +66,7 @@ function HardeningTiers({
             <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
           </svg>
           <span className="text-xs font-semibold uppercase tracking-widest text-white/30">
-            AI-Hardened Alternatives
+            Recommendation Password
           </span>
         </div>
 

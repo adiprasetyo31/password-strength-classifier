@@ -1,20 +1,47 @@
 import { useSearchParams } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, useCallback, useState } from 'react'
 import { usePasswordStrength } from '@/features/password-checker/hooks/usePasswordStrength'
 import WorkshopInput from '@/features/password-checker/components/WorkshopInput'
 import ResultCard from '@/features/password-checker/components/ResultCard'
 import SecurityBreakdown from '@/features/password-checker/components/SecurityBreakdown'
+import ComparisonPanel from '@/features/password-checker/components/ComparisonPanel'
+import HardeningTiers from '@/features/password-checker/components/HardeningTiers'
+import { generateHardenedAlternatives } from '@/features/password-checker/utils/harden'
+import type { HardenedAlternatives } from '@/features/password-checker/types'
+import { cn } from '@/lib/utils'
 
 function Technology() {
   const [searchParams] = useSearchParams()
   const { result, analyze, reset } = usePasswordStrength()
+  const [showComparison, setShowComparison] = useState(false)
+  const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
+
+  function handleAnalyze(password: string) {
+    const newResult = analyze(password)
+    if (!newResult) return
+
+    if (newResult.state !== 'strong') {
+      setAlternatives(generateHardenedAlternatives(password))
+    } else {
+      setAlternatives(null)
+    }
+  }
+
+  const handleRegenerate = useCallback(() => {
+    if (!result) return
+    setAlternatives(generateHardenedAlternatives(result.password))
+  }, [result])
+
+  function handleTestPassword(password: string) {
+    handleAnalyze(password)
+  }
 
   useEffect(() => {
     const incoming = searchParams.get('from')
     if (incoming) {
       analyze(decodeURIComponent(incoming))
     }
-  }, [])
+  }, [searchParams, analyze])
 
   return (
     <section className="mx-auto max-w-6xl px-8 py-24">
@@ -34,20 +61,51 @@ function Technology() {
 
       {/* Workshop Input */}
       <WorkshopInput
-        onAnalyze={analyze}
+        onAnalyze={handleAnalyze}
         currentPassword={result?.password}
       />
+
+      {/* Comparison panel */}
+      <div className="mt-4 flex justify-center">
+        <button
+          onClick={() => setShowComparison(!showComparison)}
+          className={cn(
+            'flex items-center gap-2 rounded-full border px-5 py-2 text-xs transition-all',
+            showComparison
+            ? 'border-ov-purple/30 bg-ov-purple/10 text-ov-purple'
+            : 'border-white/10 bg-ov-card text-white/50 hover:text-white'
+          )}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M8 3v18M16 3v18M3 8h5M16 8h5M3 16h5M16 16h5"/>
+          </svg>
+          {showComparison ? 'Hide Comparison' : ' Compare two passwords'}
+        </button>
+      </div>
+
+      {/* Comparison Panel */}
+      {showComparison && (
+        <ComparisonPanel />
+      )}
 
       {result ? (
         <div className="mt-12">
           <ResultCard
             result={result}
-            onReset={reset}
+            onReset={() => { reset(); setAlternatives(null) }}
             onOpenWorkshop={() => {}}
           />
 
           {/* Security Breakdown — hanya di Workshop */}
           <SecurityBreakdown result={result} />
+
+          {alternatives && (
+            <HardeningTiers
+              alternatives={alternatives}
+              onRegenerate={handleRegenerate}
+              onTestPassword={handleTestPassword}
+            />
+          )}
         </div>
       ) : (
         <div className="mx-auto mt-12 max-w-2xl rounded-2xl border border-dashed border-white/10 p-16 text-center">

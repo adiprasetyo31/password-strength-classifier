@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef, useLayoutEffect } from 'react'
 import { analyzePassword } from '../services/checkPassword'
 import type { PasswordCheckResult } from '../types'
 
@@ -14,19 +14,16 @@ export function usePasswordStrength() {
     previousState === 'weak' &&
     result?.state === 'strong'
 
-  // Fungsi analisa — useCallback agar tidak dibuat ulang setiap render
+  const resultStateRef = useRef(result?.state)
+  useLayoutEffect(() => { resultStateRef.current = result?.state })
+
   const analyze = useCallback((password: string) => {
     if (!password.trim()) return
-
-    // Simpan state sebelumnya sebelum di-update
-    setPreviousState(result?.state ?? null)
-
-    // Jalankan analisa dan simpan hasilnya
+    setPreviousState(resultStateRef.current ?? null)
     const newResult = analyzePassword(password)
     setResult(newResult)
-
     return newResult
-  }, [result?.state])
+  }, [])
 
   // Reset semua ke kondisi awal
   const reset = useCallback(() => {
