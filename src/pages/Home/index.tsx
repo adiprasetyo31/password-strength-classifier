@@ -12,15 +12,14 @@ import ShareModal from '@/features/password-checker/components/ShareModal'
 
 function Home() {
   const navigate = useNavigate()
-  const { result, analyze, reset } = usePasswordStrength()
-
   const [showSuccess, setShowSuccess] = useState(false)
   const [prevScore, setPrevScore] = useState(0)
   const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
   const [showShare, setShowShare] = useState(false)
+  const { result, analyze, reset, isLoading } = usePasswordStrength()
 
-  function handleAnalyze(password: string) {
-    const newResult = analyze(password)
+  async function handleAnalyze(password: string) {
+    const newResult = await analyze(password)
     if (!newResult) return
 
     // Trigger success overlay kalau upgrade weak → strong
@@ -62,7 +61,7 @@ function Home() {
 
       <PasswordInput
         onAnalyze={handleAnalyze}
-        isLoading={false}
+        isLoading={isLoading}
       />
 
       {result && (

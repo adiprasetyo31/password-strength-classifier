@@ -9,7 +9,8 @@
       "Bash(Select-Object -ExpandProperty FullName)",
       "Bash(Sort-Object)",
       "Bash(Get-ChildItem -Path \"e:\\\\COOLYEAH\\\\TRACE KULIAH\\\\Skripsi\" -Recurse -Directory -Name)",
-      "Bash(awk 'BEGIN {FS=\"/\"} {for\\(i=0;i<NF-1;i++\\) printf \"  \"; print $NF}')"
+      "Bash(awk 'BEGIN {FS=\"/\"} {for\\(i=0;i<NF-1;i++\\) printf \"  \"; print $NF}')",
+      "Bash(\"e:\\\\COOLYEAH\\\\TRACE_KULIAH\\\\Skripsi\\\\backend\\\\.venv\\\\Scripts\\\\pip.exe\" install *)"
     ]
   }
 }

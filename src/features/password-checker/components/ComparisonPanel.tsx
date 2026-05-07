@@ -147,13 +147,13 @@ function ComparisonPanel() {
   const [resultA, setResultA] = useState<PasswordCheckResult | null>(null)
   const [resultB, setResultB] = useState<PasswordCheckResult | null>(null)
 
-  function handleInputA(value: string) {
-    if (value.trim()) setResultA(analyzePassword(value))
+  async function handleInputA(value: string) {
+    if (value.trim()) setResultA(await analyzePassword(value))
     else setResultA(null)
   }
 
-  function handleInputB(value: string) {
-    if (value.trim()) setResultB(analyzePassword(value))
+  async function handleInputB(value: string) {
+    if (value.trim()) setResultB(await analyzePassword(value))
     else setResultB(null)
   }
 

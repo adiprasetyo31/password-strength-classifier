@@ -1,35 +1,40 @@
-import { useState, useCallback, useRef, useLayoutEffect } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'  // tambah useEffect
 import { analyzePassword } from '../services/checkPassword'
 import type { PasswordCheckResult } from '../types'
 
 export function usePasswordStrength() {
-  // Hasil analisa saat ini
   const [result, setResult] = useState<PasswordCheckResult | null>(null)
-
-  // Skor sebelumnya — untuk deteksi upgrade weak → strong
   const [previousState, setPreviousState] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
 
-  // Apakah user baru saja upgrade dari weak ke strong?
-  const isUpgrade =
-    previousState === 'weak' &&
-    result?.state === 'strong'
+  const resultRef = useRef(result)
 
-  const resultStateRef = useRef(result?.state)
-  useLayoutEffect(() => { resultStateRef.current = result?.state })
+  // Pindahkan update ref ke useEffect — bukan di render body langsung
+  useEffect(() => {
+    resultRef.current = result
+  }, [result])
 
-  const analyze = useCallback((password: string) => {
+  const isUpgrade = previousState === 'weak' && result?.state === 'strong'
+
+  const analyze = useCallback(async (password: string) => {
     if (!password.trim()) return
-    setPreviousState(resultStateRef.current ?? null)
-    const newResult = analyzePassword(password)
-    setResult(newResult)
-    return newResult
+
+    setIsLoading(true)
+    setPreviousState(resultRef.current?.state ?? null)
+
+    try {
+      const newResult = await analyzePassword(password)
+      setResult(newResult)
+      return newResult
+    } finally {
+      setIsLoading(false)
+    }
   }, [])
 
-  // Reset semua ke kondisi awal
   const reset = useCallback(() => {
     setResult(null)
     setPreviousState(null)
   }, [])
 
-  return { result, isUpgrade, analyze, reset }
+  return { result, isUpgrade, analyze, reset, isLoading }
 }

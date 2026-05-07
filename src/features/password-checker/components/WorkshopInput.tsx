@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 interface WorkshopInputProps {
   onAnalyze: (password: string) => void
   currentPassword?: string
+  isLoading?: boolean
 }
 
 const QUICK_TESTS = [
@@ -14,7 +15,7 @@ const QUICK_TESTS = [
   'K1n3t!c_V@ult_X9#mz',
 ]
 
-function WorkshopInput({ onAnalyze, currentPassword }: WorkshopInputProps) {
+function WorkshopInput({ onAnalyze, currentPassword, isLoading }: WorkshopInputProps) {
   const [value, setValue] = useState('')
 
   function handleSubmit() {
@@ -54,13 +55,14 @@ function WorkshopInput({ onAnalyze, currentPassword }: WorkshopInputProps) {
         />
         <button
           onClick={handleSubmit}
-          disabled={!value.trim()}
+          disabled={!value.trim() || isLoading}
           className={cn(
             'rounded-xl px-4 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all',
             'bg-ov-purple/10 text-ov-purple border border-ov-purple/20',
             'hover:bg-ov-purple/15 disabled:opacity-30 disabled:cursor-not-allowed'
           )}
         >
+           {isLoading ? 'Analyzing...' : 'Analyze →'}
           Analyze →
         </button>
       </div>

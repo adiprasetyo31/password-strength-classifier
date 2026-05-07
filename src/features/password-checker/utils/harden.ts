@@ -1,4 +1,4 @@
-import { analyzePassword } from '../services/checkPassword'
+import { analyzeLocal } from '../services/checkPassword'
 import type { HardenedAlternative, HardenedAlternatives } from '../types'
 
 // Leetspeak substitution map
@@ -80,7 +80,7 @@ function reimagined(): string {
 export function generateHardenedAlternatives(
   password: string
 ): HardenedAlternatives {
-  const originalScore = analyzePassword(password).score
+  const originalScore = analyzeLocal(password).score
 
   const minimalPwd    = minimalFix(password)
   const enhancedPwd   = enhanced(password)
@@ -90,7 +90,7 @@ export function generateHardenedAlternatives(
     pwd: string,
     why: string
   ): HardenedAlternative {
-    const score = analyzePassword(pwd).score
+    const score = analyzeLocal(pwd).score
     return {
       password: pwd,
       score,

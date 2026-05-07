@@ -12,12 +12,12 @@ import { cn } from '@/lib/utils'
 
 function Technology() {
   const [searchParams] = useSearchParams()
-  const { result, analyze, reset } = usePasswordStrength()
+  const { result, analyze, reset, isLoading } = usePasswordStrength()
   const [showComparison, setShowComparison] = useState(false)
   const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
 
-  function handleAnalyze(password: string) {
-    const newResult = analyze(password)
+  async function handleAnalyze(password: string) {
+    const newResult = await analyze(password)
     if (!newResult) return
 
     if (newResult.state !== 'strong') {
@@ -63,6 +63,7 @@ function Technology() {
       <WorkshopInput
         onAnalyze={handleAnalyze}
         currentPassword={result?.password}
+        isLoading={isLoading}
       />
 
       {/* Comparison panel */}
