@@ -1,24 +1,35 @@
-import { useState } from 'react'
+import { useImperativeHandle, useState, forwardRef } from 'react'
 import { Eye, EyeOff, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-// Definisi props yang diterima component ini
-interface PasswordInputProps {
-  onAnalyze: (password: string) => void
-  isLoading?: boolean
+export type PasswordInputHandle = {
+  clear: () => void
 }
 
-function PasswordInput({ onAnalyze, isLoading = false }: PasswordInputProps) {
-  // State 1: nilai password yang sedang diketik
-  const [password, setPassword] = useState('')
+type PasswordInputProps = {
+  onAnalyze: (password: string) => void
+  isLoading?: boolean
+  onClear?: () => void
+}
 
-  // State 2: apakah password ditampilkan atau disembunyikan
+const PasswordInput = forwardRef<PasswordInputHandle, PasswordInputProps>(
+function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
+  const [password, setPassword] = useState('')
   const [isVisible, setIsVisible] = useState(false)
+
+  useImperativeHandle(ref, () => ({
+    clear: () => setPassword(''),
+  }))
 
   // Dipanggil saat user klik "Check Strength" atau tekan Enter
   function handleSubmit() {
     if (!password.trim()) return   // jangan proses kalau kosong
     onAnalyze(password)
+  }
+
+  function handleClear() {
+    setPassword('')
+    if (onClear) onClear()
   }
 
   // Dipanggil saat user tekan tombol di keyboard
@@ -77,7 +88,7 @@ function PasswordInput({ onAnalyze, isLoading = false }: PasswordInputProps) {
         </button>
 
         <button
-          onClick={() => setPassword('')}
+          onClick={handleClear}
           className="rounded-full border border-white/10 bg-ov-elev-2 px-6 py-3 text-sm text-white/60 transition-colors hover:text-white"
         >
           Clear
@@ -86,6 +97,6 @@ function PasswordInput({ onAnalyze, isLoading = false }: PasswordInputProps) {
 
     </div>
   )
-}
+})
 
 export default PasswordInput

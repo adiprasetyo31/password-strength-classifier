@@ -1,7 +1,7 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import HeroSection from '@/features/password-checker/components/HeroSection'
-import PasswordInput from '@/features/password-checker/components/PasswordInput'
+import PasswordInput, { type PasswordInputHandle } from '@/features/password-checker/components/PasswordInput'
 import ResultCard from '@/features/password-checker/components/ResultCard'
 import SuccessOverlay from '@/features/password-checker/components/SuccessOverlay'
 import HardeningTiers from '@/features/password-checker/components/HardeningTiers'
@@ -17,6 +17,7 @@ function Home() {
   const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
   const [showShare, setShowShare] = useState(false)
   const { result, analyze, reset, isLoading } = usePasswordStrength()
+  const passwordInputRef = useRef<PasswordInputHandle>(null)
 
   async function handleAnalyze(password: string) {
     const newResult = await analyze(password)
@@ -53,6 +54,7 @@ function Home() {
     reset()
     setAlternatives(null)
     setShowSuccess(false)
+    passwordInputRef.current?.clear()
   }
 
   return (
@@ -60,8 +62,10 @@ function Home() {
       <HeroSection />
 
       <PasswordInput
+        ref={passwordInputRef}
         onAnalyze={handleAnalyze}
         isLoading={isLoading}
+        onClear={handleReset}
       />
 
       {result && (
