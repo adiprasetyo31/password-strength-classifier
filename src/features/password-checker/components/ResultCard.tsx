@@ -7,7 +7,8 @@ interface ResultCardProps {
   result: PasswordCheckResult
   onReset: () => void
   onOpenWorkshop: () => void
-  onShare?: () => void 
+  onShare?: () => void
+  isBreakdownOpen?: boolean
 }
 
 // Warna berdasarkan state
@@ -24,7 +25,7 @@ const crackColors = {
   strong:   'text-ov-green',
 }
 
-function ResultCard({ result, onReset, onOpenWorkshop, onShare }: ResultCardProps) {
+function ResultCard({ result, onReset, onOpenWorkshop, onShare, isBreakdownOpen }: ResultCardProps) {
   const colors = stateColors[result.state]
 
   // Hitung posisi ring SVG
@@ -180,7 +181,7 @@ function ResultCard({ result, onReset, onOpenWorkshop, onShare }: ResultCardProp
           onClick={onOpenWorkshop}
           className="flex items-center gap-2 rounded-full border border-white/10 bg-ov-elev-2 px-5 py-2.5 text-sm text-white/70 transition-colors hover:text-white"
         >
-          View Full Breakdown →
+          {isBreakdownOpen ? 'Hide Breakdown ↑' : 'View Full Breakdown →'}
         </button>
 
         {/* Tombol Share — baru */}

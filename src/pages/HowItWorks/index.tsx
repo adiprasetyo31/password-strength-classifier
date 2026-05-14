@@ -1,7 +1,9 @@
 import { RevealOnScroll } from '@/components/ui/RevealOnScroll'
-
+import { useNavigate } from 'react-router-dom'
 
 function HowItWorks() {
+  const navigate = useNavigate()
+
   return (
     <div className="mx-auto max-w-6xl px-8 py-24">
 
@@ -136,12 +138,12 @@ function HowItWorks() {
               Join 200,000+ users who have upgraded their digital hygiene with
               the world's most advanced password analyzer.
             </p>
-            <a
-              href="/"
+            <button
+              onClick={() => navigate('/')}
               className="mt-8 inline-block rounded-full bg-gradient-to-r from-ov-purple to-ov-blue px-8 py-3 text-sm font-medium text-white transition-transform hover:-translate-y-0.5"
             >
               Start Analyzing
-            </a>
+            </button>
           </div>
         </div>
       </RevealOnScroll>

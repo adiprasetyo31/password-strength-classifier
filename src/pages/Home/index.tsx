@@ -46,6 +46,7 @@ function Home() {
 
   // "Test it" — analisa password alternatif, scroll ke atas
   function handleTestPassword(password: string) {
+    passwordInputRef.current?.setValue(password)
     handleAnalyze(password)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }

@@ -15,10 +15,12 @@ function Technology() {
   const { result, analyze, reset, isLoading } = usePasswordStrength()
   const [showComparison, setShowComparison] = useState(false)
   const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
+  const [showBreakdown, setShowBreakdown] = useState(false) 
 
   async function handleAnalyze(password: string) {
     const newResult = await analyze(password)
     if (!newResult) return
+    setShowBreakdown(false)
 
     if (newResult.state !== 'strong') {
       setAlternatives(generateHardenedAlternatives(password))
@@ -93,12 +95,14 @@ function Technology() {
         <div className="mt-12">
           <ResultCard
             result={result}
-            onReset={() => { reset(); setAlternatives(null) }}
-            onOpenWorkshop={() => {}}
+            onReset={() => { reset(); setAlternatives(null); setShowBreakdown(false) }}
+            onOpenWorkshop={() => setShowBreakdown(!showBreakdown)}
+            isBreakdownOpen={showBreakdown}
           />
 
-          {/* Security Breakdown — hanya di Workshop */}
-          <SecurityBreakdown result={result} />
+          {showBreakdown && (
+            <SecurityBreakdown result={result} />
+          )}
 
           {alternatives && (
             <HardeningTiers

@@ -1,9 +1,11 @@
-import { useImperativeHandle, useState, forwardRef } from 'react'
+import { useImperativeHandle, useState, forwardRef, useRef } from 'react'
 import { Eye, EyeOff, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type PasswordInputHandle = {
+export interface PasswordInputHandle {
   clear: () => void
+  setValue: (value: string) => void
+
 }
 
 type PasswordInputProps = {
@@ -16,9 +18,13 @@ const PasswordInput = forwardRef<PasswordInputHandle, PasswordInputProps>(
 function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
   const [password, setPassword] = useState('')
   const [isVisible, setIsVisible] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   useImperativeHandle(ref, () => ({
     clear: () => setPassword(''),
+    setValue: (value: string) => {
+      setPassword(value)
+    },
   }))
 
   // Dipanggil saat user klik "Check Strength" atau tekan Enter
@@ -52,6 +58,7 @@ function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
 
         {/* Input field */}
         <input
+          ref={inputRef}
           type={isVisible ? 'text' : 'password'}
           value={password}
           onChange={(e) => setPassword(e.target.value)}

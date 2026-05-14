@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import { cn } from '@/lib/utils'
+import { useNavigate } from 'react-router-dom'
 
 const navLinks = [
   { to: '/',            label: 'Features'     },
@@ -8,6 +9,8 @@ const navLinks = [
 ]
 
 function Navbar() {
+  const navigate = useNavigate()
+
   return (
     <nav className="sticky top-0 z-50 border-b border-white/5 bg-ov-base/70 backdrop-blur-xl">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-8 py-4">
@@ -40,7 +43,10 @@ function Navbar() {
         </ul>
 
         {/* CTA Button */}
-        <button className="rounded-full bg-ov-purple px-6 py-2 text-sm font-medium text-white transition-transform hover:-translate-y-0.5">
+        <button 
+          className="rounded-full bg-ov-purple px-6 py-2 text-sm font-medium text-white transition-transform hover:-translate-y-0.5"
+          onClick={() => navigate('/')}
+        >
           Try Now
         </button>
 
