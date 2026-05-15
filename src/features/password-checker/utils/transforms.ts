@@ -87,6 +87,17 @@ export function enhanced(
     logs.push('removed_year')
   }
 
+  if (
+    weaknesses.isAllDigits ||
+    weaknesses.isCommon ||
+    (weaknesses.hasKeyboardWalk && base.length < 6)
+  ) {
+    const inject = randomFrom(WORD_BANK)
+    const digits = base.match(/\d+/)?.[0] ?? ''
+    base = inject + digits
+    logs.push('replaced_weak_base')
+  }
+
   base = base.replace(/^[^a-zA-Z0-9]+/, '')
   base = base.replace(/[^a-zA-Z0-9]+$/, '')
 
@@ -106,8 +117,13 @@ export function reimagined(): string {
   const shortWords = WORD_BANK.filter(w => w.length <= 5)
   const word1 = randomFrom(shortWords)
   const word2 = randomFrom(shortWords)
-  const sep   = randomSymbol()
   const num   = randomInt(10, 99)
 
-  return `${word1}${sep}${num}${sep}${word2}`
+  const sep1 = randomSymbol()
+  let sep2 = randomSymbol()
+  while (sep2 === sep1) {
+    sep2 = randomSymbol()
+  }
+
+  return `${word1}-${word2}${sep2}${num}`
 }

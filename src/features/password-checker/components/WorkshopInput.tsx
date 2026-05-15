@@ -63,7 +63,6 @@ function WorkshopInput({ onAnalyze, currentPassword, isLoading }: WorkshopInputP
           )}
         >
            {isLoading ? 'Analyzing...' : 'Analyze →'}
-          Analyze →
         </button>
       </div>
 

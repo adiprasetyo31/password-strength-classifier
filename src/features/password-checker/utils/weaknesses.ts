@@ -30,6 +30,7 @@ export type TransformLog =
   | 'removed_keyboard'
   | 'added_prefix_suffix'
   | 'capitalized'
+  | 'replaced_weak_base'
 
 export function detectWeaknesses(password: string): PasswordWeaknesses {
   const lower  = password.toLowerCase()
@@ -68,7 +69,7 @@ export function buildReason(
   tier: 'minimal' | 'enhanced' | 'reimagined'
 ): string {
   if (tier === 'reimagined') {
-    return 'Passphrase baru berbasis kata acak. Tidak ada hubungan dengan password lama — entropy tertinggi dan sangat sulit ditebak.'
+    return 'Passphrase baru berbasis kata acak. Tidak ada hubungan dengan password lama — kombinasi yang jauh lebih sulit diprediksi oleh penyerang.'
   }
 
   const descriptions: Record<TransformLog, string> = {
@@ -82,6 +83,7 @@ export function buildReason(
     removed_keyboard:    'penghapusan pola keyboard',
     added_prefix_suffix: 'penambahan simbol di awal dan akhir',
     capitalized:         'kapitalisasi huruf pertama',
+    replaced_weak_base:  'penggantian base password yang terlalu lemah dengan kata yang lebih kuat',
   }
 
   const actions = logs
