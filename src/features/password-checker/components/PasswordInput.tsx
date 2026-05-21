@@ -2,10 +2,13 @@ import { useImperativeHandle, useState, forwardRef, useRef } from 'react'
 import { Eye, EyeOff, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
+// ── PasswordInputHandle ───────────────────────────────────
+// Tujuan: interface untuk mengontrol input dari komponen induk via ref
+// Alasan: forwardRef diperlukan agar Home page bisa clear() dan setValue()
+//         saat user klik "Test it" di HardeningTiers
 export interface PasswordInputHandle {
   clear: () => void
   setValue: (value: string) => void
-
 }
 
 type PasswordInputProps = {
@@ -14,6 +17,9 @@ type PasswordInputProps = {
   onClear?: () => void
 }
 
+// ── PasswordInput ─────────────────────────────────────────
+// Tujuan: input utama dengan show/hide toggle, tombol Check dan Clear,
+//         serta forwardRef agar induk bisa set/clear nilai secara programatik
 const PasswordInput = forwardRef<PasswordInputHandle, PasswordInputProps>(
 function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
   const [password, setPassword] = useState('')
@@ -33,6 +39,8 @@ function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
     onAnalyze(password)
   }
 
+  // ── handleClear ────────────────────────────────────────
+  // Tujuan: kosongkan input dan panggil callback onClear jika ada
   function handleClear() {
     setPassword('')
     if (onClear) onClear()

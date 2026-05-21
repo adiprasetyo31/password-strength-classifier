@@ -5,7 +5,8 @@ import { analyzePassword } from '../services/checkPassword'
 import { formatCrackTime } from '../utils/crackTime'
 import type { PasswordCheckResult } from '../types'
 
-// Mini score ring untuk comparison card
+// ── MiniRing ──────────────────────────────────────────────
+// Tujuan: tampilkan score ring kecil (70×70px) untuk kartu comparison
 function MiniRing({ score, state }: { score: number; state: string }) {
   const color = { weak: '#f87171', moderate: '#fbbf24', strong: '#34d399' }[state] ?? '#f87171'
   const circumference = 2 * Math.PI * 28
@@ -41,7 +42,9 @@ function MiniRing({ score, state }: { score: number; state: string }) {
   )
 }
 
-// Satu kolom comparison
+// ── ComparisonCol ─────────────────────────────────────────
+// Tujuan: tampilkan satu kolom perbandingan: input password, score ring,
+//         verdict, dan metrik detail
 function ComparisonCol({
   side,
   result,
@@ -119,7 +122,8 @@ function ComparisonCol({
   )
 }
 
-// Fungsi untuk generate penjelasan winner
+// ── explainWinner ─────────────────────────────────────────
+// Tujuan: hasilkan kalimat penjelasan mengapa satu password lebih unggul
 function explainWinner(
   winner: PasswordCheckResult,
   loser: PasswordCheckResult
@@ -142,7 +146,9 @@ function explainWinner(
   return `Faktor utama: ${reasons.join(', ')}.`
 }
 
-// Main component
+// ── ComparisonPanel ───────────────────────────────────────
+// Tujuan: panel perbandingan dua password side-by-side dengan
+//         winner determination dan penjelasan faktor keunggulan
 function ComparisonPanel() {
   const [resultA, setResultA] = useState<PasswordCheckResult | null>(null)
   const [resultB, setResultB] = useState<PasswordCheckResult | null>(null)
@@ -157,7 +163,7 @@ function ComparisonPanel() {
     else setResultB(null)
   }
 
-  // Tentukan winner
+  // Tentukan winner berdasarkan selisih skor — selisih <5 dianggap tie
   const bothReady = resultA && resultB
   const scoreDiff = bothReady ? Math.abs(resultB.score - resultA.score) : 0
   const isTie = bothReady && scoreDiff < 5

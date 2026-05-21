@@ -1,3 +1,5 @@
+// ── Footer ────────────────────────────────────────────────
+// Tujuan: footer minimal dengan branding dan link tambahan
 function Footer() {
   return (
     <footer className="mt-16 border-t border-white/5 py-8">

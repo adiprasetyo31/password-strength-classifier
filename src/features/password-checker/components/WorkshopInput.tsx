@@ -8,6 +8,9 @@ interface WorkshopInputProps {
   isLoading?: boolean
 }
 
+// ── QUICK_TESTS ───────────────────────────────────────────
+// Tujuan: empat contoh password yang mewakili berbagai tingkat keamanan
+//         untuk demo cepat di halaman Workshop
 const QUICK_TESTS = [
   '123456',
   'password123',
@@ -15,6 +18,9 @@ const QUICK_TESTS = [
   'K1n3t!c_V@ult_X9#mz',
 ]
 
+// ── WorkshopInput ─────────────────────────────────────────
+// Tujuan: input khusus halaman Workshop dengan pill "Currently testing"
+//         dan empat chip quick-test untuk pengujian cepat
 function WorkshopInput({ onAnalyze, currentPassword, isLoading }: WorkshopInputProps) {
   const [value, setValue] = useState('')
 

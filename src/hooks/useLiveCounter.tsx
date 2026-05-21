@@ -1,5 +1,10 @@
 import { useState, useEffect } from 'react'
 
+// ── useLiveCounter ────────────────────────────────────────
+// Tujuan: animasikan angka counter yang terus bertambah secara acak
+//         untuk menciptakan kesan "real-time" di HeroSection
+// Alasan: interval dan increment dibuat acak agar terasa lebih organik
+//         dibanding counter yang bertambah di interval tetap
 export function useLiveCounter(initial: number) {
   const [count, setCount] = useState(initial)
 

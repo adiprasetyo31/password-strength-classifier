@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react'
 
+// ── useScrollReveal ───────────────────────────────────────
+// Tujuan: animasikan elemen fade-in + slide-up saat masuk viewport
+// Alasan: pakai IntersectionObserver (bukan library) agar ringan —
+//         unobserve setelah animasi pertama agar tidak jalan berulang
 export function useScrollReveal(delay = 0) {
   const ref = useRef<HTMLDivElement>(null)
 

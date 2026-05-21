@@ -1,15 +1,19 @@
+// ── COMMON_PASSWORDS ──────────────────────────────────────
+// Tujuan: blacklist password yang paling sering bocor dalam data breach
 const COMMON_PASSWORDS = [
   'password', '123456', 'qwerty', 'admin', 'letmein',
   'welcome', 'monkey', 'dragon', 'iloveyou', 'abc123',
   'password1', 'password123', 'sunshine', 'princess',
 ]
 
+// ── KEYBOARD_PATTERNS ─────────────────────────────────────
+// Tujuan: pola keyboard yang mudah ditebak dan harus dikenali sebagai kelemahan
 const KEYBOARD_PATTERNS = [
   'qwerty', 'asdf', 'zxcv', '1234', 'abcd', 'qwertyuiop',
 ]
 
-// Hitung skor "ketidakterdugaan" pola (0-100)
-// Semakin banyak pola mudah ditebak, semakin rendah skornya
+// ── calculatePatternScore ─────────────────────────────────
+// Tujuan: beri penalti pada skor berdasarkan pola yang mudah ditebak (0-100)
 export function calculatePatternScore(password: string): number {
   if (!password) return 0
 
@@ -46,7 +50,8 @@ export function calculatePatternScore(password: string): number {
   return Math.max(0, score)
 }
 
-// Cek apakah password ada di blacklist umum
+// ── isCommonPassword ──────────────────────────────────────
+// Tujuan: cek apakah password termasuk dalam blacklist password umum
 export function isCommonPassword(password: string): boolean {
   const lower = password.toLowerCase()
   return COMMON_PASSWORDS.some(

@@ -2,14 +2,16 @@ import type { CrackTimes, StrengthLevel } from '../types'
 import { calculateEntropy } from './entropy'
 import { isCommonPassword } from './patterns'
 
-// Kecepatan tebak per detik untuk tiap hardware
+// ── HARDWARE_SPEEDS ───────────────────────────────────────
+// Tujuan: kecepatan tebak per detik untuk tiga tier hardware representatif
 const HARDWARE_SPEEDS = {
   consumer: 1e10,       // RTX 4090: 10 miliar/detik
   enterprise: 1e12,     // 100 GPU: 1 triliun/detik
   nationState: 1e15,    // Botnet: 1 kuadriliun/detik
 }
 
-// Konversi detik jadi format yang mudah dibaca
+// ── formatCrackTime ───────────────────────────────────────
+// Tujuan: konversi waktu dalam detik ke format singkat yang mudah dibaca
 export function formatCrackTime(seconds: number): string {
   if (seconds < 0.001) return 'Instant'
   if (seconds < 1) return `${(seconds * 1000).toFixed(0)}ms`
@@ -22,14 +24,16 @@ export function formatCrackTime(seconds: number): string {
   return 'Centuries+'
 }
 
-// Tentukan level bahaya dari waktu crack
+// ── getCrackTimeState ─────────────────────────────────────
+// Tujuan: konversi waktu crack ke label kekuatan untuk pewarnaan UI
 export function getCrackTimeState(seconds: number): StrengthLevel {
   if (seconds < 3600) return 'weak'          // < 1 jam
   if (seconds < 31536000) return 'moderate'  // < 1 tahun
   return 'strong'
 }
 
-// Hitung estimasi waktu crack untuk 3 tier hardware
+// ── calculateCrackTimes ───────────────────────────────────
+// Tujuan: estimasi waktu brute-force untuk tiga tier hardware berbeda
 export function calculateCrackTimes(password: string): CrackTimes {
   const entropyBits = calculateEntropy(password)
   // Rata-rata kasus = setengah search space

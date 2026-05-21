@@ -1,6 +1,9 @@
 import { RevealOnScroll } from '@/components/ui/RevealOnScroll'
 import { useNavigate } from 'react-router-dom'
 
+// ── HowItWorks ────────────────────────────────────────────
+// Tujuan: halaman edukatif yang menjelaskan cara kerja sistem ML,
+//         keunggulan dibanding rule-based, dan jaminan privasi
 function HowItWorks() {
   const navigate = useNavigate()
 
@@ -152,7 +155,8 @@ function HowItWorks() {
   )
 }
 
-// ── Network visualization (SVG sederhana) ──
+// ── NetworkViz ────────────────────────────────────────────
+// Tujuan: visualisasi SVG jaringan neural sebagai dekorasi hero section
 function NetworkViz() {
   const nodes = [
     { x: 80,  y: 60  }, { x: 200, y: 40  }, { x: 320, y: 80  },
@@ -185,7 +189,8 @@ function NetworkViz() {
   )
 }
 
-// ── Data ──
+// ── ENGINE_CARDS ──────────────────────────────────────────
+// Tujuan: konten kartu fitur untuk section "The Neural Engine"
 const ENGINE_CARDS = [
   {
     title: 'Neural Analysis',
@@ -209,6 +214,8 @@ const ENGINE_CARDS = [
   },
 ]
 
+// ── SANCTUM_CARDS ─────────────────────────────────────────
+// Tujuan: konten kartu untuk section "Digital Sanctum" (privasi)
 const SANCTUM_CARDS = [
   {
     title: 'Zero-Knowledge Architecture',
@@ -222,6 +229,8 @@ const SANCTUM_CARDS = [
   },
 ]
 
+// ── TABLE_ROWS ────────────────────────────────────────────
+// Tujuan: baris tabel perbandingan Obsidian Vault vs password checker standar
 const TABLE_ROWS = [
   { feature: 'Logic Foundation',  standard: 'Simple Regex Rules',         obsidian: 'Deep Learning (Neural Nets)' },
   { feature: 'Context Awareness', standard: 'None (Character count only)', obsidian: 'High (Human pattern recognition)' },

@@ -1,6 +1,10 @@
 import { COMMON_PASSWORDS, KEYBOARD_PATTERNS } from './wordbank'
 import { analyzeLocal } from '../services/checkPassword'
 
+// ── PasswordWeaknesses ────────────────────────────────────
+// Tujuan: deskripsi 15 kelemahan yang dapat dideteksi dari sebuah password
+// Alasan: dipisah dari fungsi transformasi agar setiap fungsi bisa
+//         memilih kelemahan mana yang relevan untuk diperbaiki
 export interface PasswordWeaknesses {
   tooShort:        boolean
   isCommon:        boolean
@@ -19,6 +23,9 @@ export interface PasswordWeaknesses {
   hasShortRepeat:  boolean
 }
 
+// ── TransformLog ──────────────────────────────────────────
+// Tujuan: catat transformasi apa saja yang diterapkan pada password
+//         agar buildReason bisa menghasilkan alasan yang spesifik
 export type TransformLog =
   | 'applied_leet'
   | 'added_symbol'
@@ -32,10 +39,16 @@ export type TransformLog =
   | 'capitalized'
   | 'replaced_weak_base'
 
+// ── detectWeaknesses ──────────────────────────────────────
+// Tujuan: analisis password dan kembalikan 15 flag kelemahan
+// Alasan: dipakai oleh transforms.ts untuk menentukan perbaikan
+//         yang paling relevan untuk setiap tier rekomendasi
 export function detectWeaknesses(password: string): PasswordWeaknesses {
   const lower  = password.toLowerCase()
+  // Pakai analyzeLocal untuk mendapatkan metrik entropy
   const result = analyzeLocal(password)
 
+  // Hitung jumlah tipe karakter yang berbeda
   const charTypes = [
     /[a-z]/.test(password),
     /[A-Z]/.test(password),
@@ -64,14 +77,19 @@ export function detectWeaknesses(password: string): PasswordWeaknesses {
   }
 }
 
+// ── buildReason ───────────────────────────────────────────
+// Tujuan: ubah daftar TransformLog menjadi kalimat alasan yang
+//         dapat dibaca pengguna untuk menjelaskan perubahan yang dibuat
 export function buildReason(
   logs: TransformLog[],
   tier: 'minimal' | 'enhanced' | 'reimagined'
 ): string {
+  // Reimagined tidak memiliki hubungan dengan password asli
   if (tier === 'reimagined') {
     return 'Passphrase baru berbasis kata acak. Tidak ada hubungan dengan password lama — kombinasi yang jauh lebih sulit diprediksi oleh penyerang.'
   }
 
+  // Peta log ke deskripsi yang dapat dibaca pengguna
   const descriptions: Record<TransformLog, string> = {
     applied_leet:        'penggantian karakter dengan leetspeak',
     added_symbol:        'penambahan simbol',
@@ -86,6 +104,7 @@ export function buildReason(
     replaced_weak_base:  'penggantian base password yang terlalu lemah dengan kata yang lebih kuat',
   }
 
+  // Hapus 'capitalized' dari deskripsi karena terlalu teknis untuk ditampilkan
   const actions = logs
     .filter(log => log !== 'capitalized')
     .map(log => descriptions[log])

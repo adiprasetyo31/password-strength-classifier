@@ -12,11 +12,16 @@ interface ShareModalProps {
   onClose: () => void
 }
 
+// ── ShareModal ────────────────────────────────────────────
+// Tujuan: modal untuk mengekspor hasil analisis sebagai gambar PNG
+//         atau menyalinnya ke clipboard
 function ShareModal({ show, result, onClose }: ShareModalProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   const [isExporting, setIsExporting] = useState(false)
   const [copied, setCopied] = useState(false)
 
+  // ── handleDownload ─────────────────────────────────────
+  // Tujuan: render ShareCard ke PNG lalu trigger download otomatis
   async function handleDownload() {
     if (!cardRef.current) return
     setIsExporting(true)
@@ -38,6 +43,8 @@ function ShareModal({ show, result, onClose }: ShareModalProps) {
     }
   }
 
+  // ── handleCopyImage ────────────────────────────────────
+  // Tujuan: render ShareCard ke PNG lalu salin ke clipboard sebagai gambar
   async function handleCopyImage() {
     if (!cardRef.current) return
     setIsExporting(true)

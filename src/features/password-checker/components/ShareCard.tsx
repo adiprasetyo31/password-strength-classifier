@@ -6,8 +6,10 @@ interface ShareCardProps {
   result: PasswordCheckResult
 }
 
-// forwardRef — agar parent bisa akses DOM element ini langsung
-// untuk di-pass ke html-to-image
+// ── ShareCard ─────────────────────────────────────────────
+// Tujuan: kartu 480×280px yang dapat di-render ke PNG oleh html-to-image
+// Alasan: menggunakan inline styles (bukan Tailwind) karena html-to-image
+//         tidak dapat membaca CSS class — hanya inline styles yang terbaca
 const ShareCard = forwardRef<HTMLDivElement, ShareCardProps>(
   ({ result }, ref) => {
     const ringColor = {

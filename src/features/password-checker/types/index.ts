@@ -34,8 +34,8 @@ export interface PasswordCheckResult {
 
 export interface HardenedAlternative {
   password: string
-  score: number
-  boost: number
+  originalLabel: string
+  recommendedLabel: string
   why: string
 }
 

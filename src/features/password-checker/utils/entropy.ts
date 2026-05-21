@@ -1,5 +1,6 @@
-// Hitung berapa "bit" entropy sebuah password
-// Semakin tinggi = semakin sulit ditebak secara matematis
+// ── calculateEntropy ──────────────────────────────────────
+// Tujuan: hitung entropi Shannon password dalam bit
+// Hitung berapa "bit" entropy sebuah password — semakin tinggi semakin sulit ditebak
 export function calculateEntropy(password: string): number {
   if (!password) return 0
 
@@ -16,7 +17,8 @@ export function calculateEntropy(password: string): number {
   return password.length * Math.log2(charsetSize)
 }
 
-// Hitung keberagaman karakter (0-100)
+// ── calculateDiversity ────────────────────────────────────
+// Tujuan: ukur keberagaman tipe karakter dan keunikan karakter (0-100)
 export function calculateDiversity(password: string): number {
   if (!password) return 0
 

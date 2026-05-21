@@ -2,12 +2,16 @@ import { NavLink } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { useNavigate } from 'react-router-dom'
 
+// ── navLinks ──────────────────────────────────────────────
+// Tujuan: daftar navigasi yang dirender sebagai link aktif di navbar
 const navLinks = [
   { to: '/',            label: 'Features'     },
   { to: '/technology',  label: 'Technology'   },
   { to: '/how-it-works', label: 'How It Works' },
 ]
 
+// ── Navbar ────────────────────────────────────────────────
+// Tujuan: navigasi sticky dengan highlight link aktif dan tombol CTA
 function Navbar() {
   const navigate = useNavigate()
 

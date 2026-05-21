@@ -10,6 +10,9 @@ import { generateHardenedAlternatives } from '@/features/password-checker/utils/
 import type { HardenedAlternatives } from '@/features/password-checker/types'
 import ShareModal from '@/features/password-checker/components/ShareModal'
 
+// ── Home ──────────────────────────────────────────────────
+// Tujuan: halaman utama — orchestrator alur analisis password:
+//         input → analisis → hasil → rekomendasi → share
 function Home() {
   const navigate = useNavigate()
   const [showSuccess, setShowSuccess] = useState(false)
@@ -19,6 +22,9 @@ function Home() {
   const { result, analyze, reset, isLoading } = usePasswordStrength()
   const passwordInputRef = useRef<PasswordInputHandle>(null)
 
+  // ── handleAnalyze ──────────────────────────────────────
+  // Tujuan: jalankan analisis, deteksi upgrade weak→strong, dan
+  //         generate rekomendasi jika password bukan strong
   async function handleAnalyze(password: string) {
     const newResult = await analyze(password)
     if (!newResult) return
@@ -32,25 +38,29 @@ function Home() {
     // Generate hardening alternatives
     // Hanya tampilkan kalau password tidak strong
     if (newResult.state !== 'strong') {
-      setAlternatives(generateHardenedAlternatives(password))
+      generateHardenedAlternatives(password).then(setAlternatives)
     } else {
       setAlternatives(null)
     }
   }
 
-  // Regenerate alternatives dengan password yang sama
+  // ── handleRegenerate ───────────────────────────────────
+  // Tujuan: buat ulang rekomendasi dengan password yang sama
   const handleRegenerate = useCallback(() => {
     if (!result) return
-    setAlternatives(generateHardenedAlternatives(result.password))
+    generateHardenedAlternatives(result.password).then(setAlternatives)
   }, [result])
 
-  // "Test it" — analisa password alternatif, scroll ke atas
+  // ── handleTestPassword ─────────────────────────────────
+  // Tujuan: isi input dengan password rekomendasi, analisis, dan scroll ke atas
   function handleTestPassword(password: string) {
     passwordInputRef.current?.setValue(password)
     handleAnalyze(password)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  // ── handleReset ────────────────────────────────────────
+  // Tujuan: bersihkan seluruh state dan kosongkan input field
   function handleReset() {
     reset()
     setAlternatives(null)

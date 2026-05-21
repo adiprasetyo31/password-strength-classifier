@@ -3,13 +3,18 @@ import { Copy, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { HardenedAlternatives } from '../types'
 
+// ── HardeningTiersProps ───────────────────────────────────
+// alternatives: tiga rekomendasi password dari ML backend
+// onRegenerate: callback untuk membuat ulang rekomendasi
+// onTestPassword: callback untuk menganalisis password rekomendasi
 interface HardeningTiersProps {
   alternatives: HardenedAlternatives
   onRegenerate: () => void
   onTestPassword: (password: string) => void
 }
 
-// Config visual untuk tiap tier
+// ── TIER_CONFIG ───────────────────────────────────────────
+// Tujuan: konfigurasi warna dan label untuk tiap tier rekomendasi
 const TIER_CONFIG = {
   minimal: {
     label: 'Minimal Fix',
@@ -33,6 +38,37 @@ const TIER_CONFIG = {
 
 type TierKey = keyof typeof TIER_CONFIG
 
+// ── getLabelStyle ─────────────────────────────────────────
+// Tujuan: kembalikan teks dan warna Tailwind sesuai label ML
+function getLabelStyle(label: string): { text: string; color: string } {
+  switch (label) {
+    case 'weak':     return { text: 'Weak',     color: 'text-ov-red' }
+    case 'moderate': return { text: 'Moderate', color: 'text-ov-yellow' }
+    case 'strong':   return { text: 'Strong',   color: 'text-ov-green' }
+    default:         return { text: label,       color: 'text-white/50' }
+  }
+}
+
+// ── LabelChange ───────────────────────────────────────────
+// Tujuan: tampilkan perubahan label ML dari password asli ke rekomendasi
+function LabelChange({ from, to }: { from: string; to: string }) {
+  const fromStyle = getLabelStyle(from)
+  const toStyle   = getLabelStyle(to)
+
+  return (
+    <div className="mb-3 flex items-center gap-2 text-xs">
+      <span className={fromStyle.color}>{fromStyle.text}</span>
+      <span className="text-white/30">→</span>
+      <span className={cn(toStyle.color, 'font-semibold')}>
+        {toStyle.text}
+      </span>
+    </div>
+  )
+}
+
+// ── HardeningTiers ────────────────────────────────────────
+// Tujuan: tampilkan tiga kartu rekomendasi password dengan perubahan label ML,
+//         tombol copy, dan tombol "Test it" untuk analisis ulang
 function HardeningTiers({
   alternatives,
   onRegenerate,
@@ -41,6 +77,8 @@ function HardeningTiers({
   // Track tombol copy mana yang baru diklik (untuk feedback visual)
   const [copiedKey, setCopiedKey] = useState<TierKey | null>(null)
 
+  // ── handleCopy ─────────────────────────────────────────
+  // Tujuan: salin password ke clipboard dan tampilkan feedback visual selama 1.8 detik
   async function handleCopy(key: TierKey, password: string) {
     try {
       await navigator.clipboard.writeText(password)
@@ -100,15 +138,16 @@ function HardeningTiers({
               {/* Colored top bar */}
               <div className={cn('absolute left-0 right-0 top-0 h-0.5', config.topBar)} />
 
-              {/* Tier label + boost badge */}
-              <div className="mb-3 flex items-start justify-between gap-2">
+              <div className="mb-3">
                 <span className={cn('text-[10px] font-semibold uppercase tracking-widest', config.color)}>
                   {config.label}
                 </span>
-                <span className="rounded-full bg-ov-green/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-ov-green">
-                  +{alt.boost}pts
-                </span>
               </div>
+
+              <LabelChange
+                from={alt.originalLabel}
+                to={alt.recommendedLabel}
+              />
 
               {/* Password display */}
               <div className="mb-3 rounded-lg border border-white/5 bg-ov-base px-3 py-2">

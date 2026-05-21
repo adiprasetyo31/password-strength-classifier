@@ -9,6 +9,9 @@ interface SuccessOverlayProps {
   onClose: () => void
 }
 
+// ── SuccessOverlay ────────────────────────────────────────
+// Tujuan: tampilkan modal perayaan dengan animasi centang dan confetti
+//         saat user berhasil upgrade password dari weak ke strong
 function SuccessOverlay({ show, fromScore, toScore, onClose }: SuccessOverlayProps) {
 
   // Jalankan confetti saat overlay muncul

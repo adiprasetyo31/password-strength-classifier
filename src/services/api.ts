@@ -1,5 +1,8 @@
 import axios from 'axios'
 
+// ── api ───────────────────────────────────────────────────
+// Tujuan: instance Axios yang dikonfigurasi untuk berkomunikasi dengan
+//         Python ML backend, dengan timeout 5 detik dan error interceptor
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL ?? 'http://localhost:8000',
   timeout: 5000,
@@ -8,6 +11,8 @@ export const api = axios.create({
   },
 })
 
+// Interceptor untuk log error koneksi — memudahkan debugging
+// saat backend tidak berjalan atau timeout
 api.interceptors.response.use(
   (response) => response,
   (error) => {

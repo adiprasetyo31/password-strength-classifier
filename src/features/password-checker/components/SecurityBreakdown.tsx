@@ -5,12 +5,17 @@ interface SecurityBreakdownProps {
   result: PasswordCheckResult
 }
 
+// ── metrics ───────────────────────────────────────────────
+// Tujuan: konfigurasi tiga metrik yang ditampilkan sebagai progress bar
 const metrics = [
   { key: 'entropy',   label: 'Entropy Length',      desc: 'Seberapa banyak variasi karakter dan panjang password' },
   { key: 'diversity', label: 'Character Diversity',  desc: 'Keberagaman tipe karakter (huruf, angka, simbol)' },
   { key: 'pattern',   label: 'Pattern Avoidance',    desc: 'Seberapa bebas dari pola yang mudah ditebak' },
 ] as const
 
+// ── SecurityBreakdown ─────────────────────────────────────
+// Tujuan: tampilkan detail tiga metrik keamanan (entropy, diversity, pattern)
+//         sebagai progress bar, plus indikator risiko kebocoran data
 function SecurityBreakdown({ result }: SecurityBreakdownProps) {
   const barColor = {
     weak:     'bg-ov-red',

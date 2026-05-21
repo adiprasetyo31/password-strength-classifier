@@ -1,5 +1,8 @@
 import { useLiveCounter } from '@/hooks/useLiveCounter'
 
+// ── HeroSection ───────────────────────────────────────────
+// Tujuan: tampilkan judul halaman dengan live counter password lemah
+//         sebagai social proof untuk mempersuasi pengguna melakukan pengecekan
 function HeroSection() {
   const count = useLiveCounter(2000)
   return (

@@ -3,6 +3,12 @@ import type { PasswordCheckResult } from '../types'
 import { formatCrackTime, getCrackTimeState } from '../utils/crackTime'
 import { motion } from 'motion/react'
 
+// ── ResultCardProps ───────────────────────────────────────
+// result: hasil analisis password dari ML/rule-based
+// onReset: reset seluruh state ke kondisi awal
+// onOpenWorkshop: toggle visibility SecurityBreakdown
+// onShare: buka modal share (opsional, tidak ada di Technology page)
+// isBreakdownOpen: kontrol teks tombol View/Hide Breakdown
 interface ResultCardProps {
   result: PasswordCheckResult
   onReset: () => void
@@ -11,20 +17,25 @@ interface ResultCardProps {
   isBreakdownOpen?: boolean
 }
 
-// Warna berdasarkan state
+// ── stateColors ───────────────────────────────────────────
+// Tujuan: peta warna teks, background, dan ring SVG per label kekuatan
 const stateColors = {
   weak:     { text: 'text-ov-red',    bg: 'bg-ov-red/10 border-ov-red/30',    ring: '#f87171' },
   moderate: { text: 'text-ov-yellow', bg: 'bg-ov-yellow/10 border-ov-yellow/30', ring: '#fbbf24' },
   strong:   { text: 'text-ov-green',  bg: 'bg-ov-green/10 border-ov-green/30',  ring: '#34d399' },
 }
 
-// Warna untuk crack time tier
+// ── crackColors ───────────────────────────────────────────
+// Tujuan: peta warna teks untuk estimasi waktu crack per tier hardware
 const crackColors = {
   weak:     'text-ov-red',
   moderate: 'text-ov-yellow',
   strong:   'text-ov-green',
 }
 
+// ── ResultCard ────────────────────────────────────────────
+// Tujuan: tampilkan score ring animasi, verdict, daftar issues,
+//         estimasi waktu crack, dan tombol aksi
 function ResultCard({ result, onReset, onOpenWorkshop, onShare, isBreakdownOpen }: ResultCardProps) {
   const colors = stateColors[result.state]
 

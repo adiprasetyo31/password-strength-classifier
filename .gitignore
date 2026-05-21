@@ -22,6 +22,9 @@ __pycache__/
 *.pyd
 .env
 
+# Dataset — file besar, di-generate ulang dari notebook
+backend/dataset/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

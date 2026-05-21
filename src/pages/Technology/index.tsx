@@ -10,6 +10,9 @@ import { generateHardenedAlternatives } from '@/features/password-checker/utils/
 import type { HardenedAlternatives } from '@/features/password-checker/types'
 import { cn } from '@/lib/utils'
 
+// ── Technology ────────────────────────────────────────────
+// Tujuan: halaman Workshop — analisis mendalam, comparison panel,
+//         security breakdown, dan rekomendasi password
 function Technology() {
   const [searchParams] = useSearchParams()
   const { result, analyze, reset, isLoading } = usePasswordStrength()
@@ -17,27 +20,34 @@ function Technology() {
   const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
   const [showBreakdown, setShowBreakdown] = useState(false) 
 
+  // ── handleAnalyze ──────────────────────────────────────
+  // Tujuan: jalankan analisis dan reset breakdown visibility saat password baru masuk
   async function handleAnalyze(password: string) {
     const newResult = await analyze(password)
     if (!newResult) return
     setShowBreakdown(false)
 
     if (newResult.state !== 'strong') {
-      setAlternatives(generateHardenedAlternatives(password))
+      generateHardenedAlternatives(password).then(setAlternatives)
     } else {
       setAlternatives(null)
     }
   }
 
+  // ── handleRegenerate ───────────────────────────────────
+  // Tujuan: buat ulang rekomendasi dengan password yang sedang aktif
   const handleRegenerate = useCallback(() => {
     if (!result) return
-    setAlternatives(generateHardenedAlternatives(result.password))
+    generateHardenedAlternatives(result.password).then(setAlternatives)
   }, [result])
 
+  // ── handleTestPassword ─────────────────────────────────
+  // Tujuan: analisis password rekomendasi langsung dari kartu tier
   function handleTestPassword(password: string) {
     handleAnalyze(password)
   }
 
+  // Baca password dari URL param ?from= saat navigasi dari Home page
   useEffect(() => {
     const incoming = searchParams.get('from')
     if (incoming) {
