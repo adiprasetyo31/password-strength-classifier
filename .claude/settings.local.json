@@ -13,7 +13,11 @@
       "Bash(\"e:\\\\COOLYEAH\\\\TRACE_KULIAH\\\\Skripsi\\\\backend\\\\.venv\\\\Scripts\\\\pip.exe\" install *)",
       "Bash(python)",
       "Bash(python3)",
-      "Bash(python -c ' *)"
+      "Bash(python -c ' *)",
+      "Bash(python fix_cell9.py)",
+      "Bash(Remove-Item \"e:\\\\COOLYEAH\\\\TRACE_KULIAH\\\\Skripsi\\\\backend\\\\fix_cell9.py\")",
+      "Bash(python -c \"import joblib; p = joblib.load\\('model/password_classifier.pkl'\\); print\\('feature_cols:', p['feature_cols']\\); print\\('count:', len\\(p['feature_cols']\\)\\)\")",
+      "Bash(findstr /v \"UserWarning\\\\|warnings\\\\|WARNING\\\\|serialized\\\\|Booster\\\\|smsg\\\\|save_model\\\\|readthedocs\\\\|older version\\\\|xgboost\")"
     ]
   }
 }
