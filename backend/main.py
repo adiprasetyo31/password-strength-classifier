@@ -21,9 +21,31 @@ async def lifespan(app: FastAPI):
     store["feature_cols"] = payload["feature_cols"]
     store["thresholds"]   = payload["thresholds"]
     store["class_names"]  = payload["class_names"]  # ['weak','medium','strong']
-    print(f"✅ Model loaded: {payload['model_name']} [{payload['condition']}]")
-    print(f"   Thresholds : {payload['thresholds']}")
-    print(f"   F1 macro   : {payload['f1_macro']:.4f}")
+
+    # Verifikasi jumlah fitur saat startup
+    test_features  = extract_features("test_password_123")
+    test_df        = pd.DataFrame([test_features])
+    extracted_cols = list(test_df.columns)
+    expected_cols  = store["feature_cols"]
+
+    missing = [c for c in expected_cols if c not in extracted_cols]
+    extra   = [c for c in extracted_cols if c not in expected_cols]
+
+    if missing:
+        raise RuntimeError(
+            f"[STARTUP ERROR] Fitur berikut dibutuhkan model "
+            f"tapi tidak ada di features.py: {missing}"
+        )
+    if extra:
+        raise RuntimeError(
+            f"[STARTUP ERROR] Fitur berikut ada di features.py "
+            f"tapi tidak dibutuhkan model: {extra}"
+        )
+
+    print(f"✅ Model loaded: {payload.get('model_name','XGBoost')}")
+    print(f"   Fitur       : {len(expected_cols)} kolom — verified ✓")
+    print(f"   Thresholds  : {payload['thresholds']}")
+    print(f"   F1 macro    : {payload.get('f1_macro', 'N/A')}")
     yield
     store.clear()
 

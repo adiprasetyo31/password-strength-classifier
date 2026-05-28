@@ -1,3 +1,4 @@
+import math
 import re
 import string
 import numpy as np
@@ -186,23 +187,15 @@ INDONESIAN_WORDS = {
 }
 
 def extract_features(password: str) -> dict:
-    """Ekstrak fitur — IDENTIK dengan fungsi di notebook Cell 9."""
-    from zxcvbn import zxcvbn as _zxcvbn
-
-    pw_raw = str(password).strip() if password is not None else ""
-    if len(pw_raw) == 0:
-        pw = pw_raw
-        n = 1
-    else:
-        pw = pw_raw[:100]
-        n = len(pw)
+    pw = str(password).strip()[:100] if password else ""
+    n  = max(len(pw), 1)
 
     upper  = sum(c.isupper() for c in pw)
     lower  = sum(c.islower() for c in pw)
     digit  = sum(c.isdigit() for c in pw)
     symbol = sum(c in string.punctuation for c in pw)
     prob_e = [float(pw.count(c)) / n for c in dict.fromkeys(pw)]
-    entropy = -sum(p * np.log2(p) for p in prob_e) if prob_e else 0.0
+    entropy = -sum(p * math.log2(p) for p in prob_e) if prob_e else 0.0
     unique_chars = len(set(pw))
 
     feat = {
@@ -227,36 +220,22 @@ def extract_features(password: str) -> dict:
         "char_variety"  : sum([upper > 0, lower > 0, digit > 0, symbol > 0])
     }
 
-    # zxcvbn features
+    # Fitur zxcvbn — hanya 2 yang dipakai model
     try:
-        r        = _zxcvbn(pw)
-        seq      = r["sequence"]
-        patterns = [s["pattern"] for s in seq]
-        non_brute = [s for s in seq if s["pattern"] != "bruteforce"]
-        coverage  = sum(len(s["token"]) for s in non_brute) / n
-        min_g     = min(s.get("guesses", 10**16) for s in seq)
+        from zxcvbn import zxcvbn as _zxcvbn
+        r   = _zxcvbn(pw)
+        seq        = r["sequence"]
+        min_g      = min(s.get("guesses", 10**16) for s in seq)
         dict_names = [s.get("dictionary_name", "") for s in seq
                       if s["pattern"] == "dictionary"]
         feat.update({
-            "zx_pattern_coverage"     : float(coverage),
-            "zx_has_dict"             : int("dictionary" in patterns),
-            "zx_brute_force_only"     : int(all(p == "bruteforce" for p in patterns)),
             "zx_log_min_token_guesses": float(np.log10(max(min_g, 1))),
             "zx_in_passwords_dict"    : int("passwords" in dict_names),
-            "zx_in_names_dict"        : int(any(d in ["male_names","female_names","surnames"]
-                                                 for d in dict_names)),
-            "zx_has_repeat_pattern"   : int("repeat" in patterns),
-            "zx_has_date_pattern"     : int("date" in patterns),
-            "zx_n_dict_tokens"        : sum(1 for p in patterns if p == "dictionary"),
-            "zx_n_unique_patterns"    : len(set(patterns)),
-            "zx_max_token_len"        : max(len(s["token"]) for s in seq),
         })
     except Exception:
         feat.update({
-            "zx_pattern_coverage": 0.0, "zx_has_dict": 0, "zx_brute_force_only": 1,
-            "zx_log_min_token_guesses": 10.0, "zx_in_passwords_dict": 0,
-            "zx_in_names_dict": 0, "zx_has_repeat_pattern": 0, "zx_has_date_pattern": 0,
-            "zx_n_dict_tokens": 0, "zx_n_unique_patterns": 1, "zx_max_token_len": n
+            "zx_log_min_token_guesses": 10.0,
+            "zx_in_passwords_dict"    : 0,
         })
 
     # Indonesian dictionary features
