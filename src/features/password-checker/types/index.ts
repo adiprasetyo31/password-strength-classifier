@@ -21,6 +21,21 @@ export interface SecurityIssue {
   text: string
 }
 
+// Kontribusi satu fitur terhadap prediksi SHAP (mendukung/melawan label)
+export interface ShapContribution {
+  feature: string
+  value: number
+  direction: 'supports' | 'opposes'
+}
+
+// Hasil penjelasan SHAP — label, confidence, dan breakdown kontribusi fitur
+export interface ShapResult {
+  label: StrengthLevel
+  confidence: number
+  probabilities: Record<StrengthLevel, number>
+  contributions: ShapContribution[]
+}
+
 // Hasil lengkap analisa — ini yang dikembalikan ke UI
 export interface PasswordCheckResult {
   password: string
@@ -30,17 +45,4 @@ export interface PasswordCheckResult {
   metrics: SecurityMetrics
   crackTimes: CrackTimes
   issues: SecurityIssue[]
-}
-
-export interface HardenedAlternative {
-  password: string
-  originalLabel: string
-  recommendedLabel: string
-  why: string
-}
-
-export interface HardenedAlternatives {
-  minimal: HardenedAlternative
-  enhanced: HardenedAlternative
-  reimagined: HardenedAlternative
 }

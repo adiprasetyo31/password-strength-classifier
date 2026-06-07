@@ -1,4 +1,4 @@
-import type { PasswordCheckResult, SecurityIssue, StrengthLevel } from '../types'
+import type { PasswordCheckResult, SecurityIssue, ShapResult, StrengthLevel } from '../types'
 import { calculateEntropy, calculateDiversity } from '../utils/entropy'
 import { calculatePatternScore, isCommonPassword } from '../utils/patterns'
 import { calculateCrackTimes } from '../utils/crackTime'
@@ -72,8 +72,7 @@ function generateIssues(password: string, _score: number, state: string): Securi
 
 // ── analyzeLocal ──────────────────────────────────────────
 // Tujuan: analisis password sepenuhnya di sisi klien tanpa network request
-// Alasan: dipakai sebagai fallback saat backend tidak tersedia,
-//         dan oleh harden.ts untuk deteksi kelemahan
+// Alasan: dipakai sebagai fallback saat backend tidak tersedia
 export function analyzeLocal(password: string): PasswordCheckResult {
   // Hitung ketiga metrik utama
   const entropyRaw   = calculateEntropy(password)
@@ -139,4 +138,12 @@ export async function analyzePassword(password: string): Promise<PasswordCheckRe
     console.warn('[analyzePassword] Backend tidak tersedia, pakai rule-based fallback')
     return analyzeLocal(password)
   }
+}
+
+// ── SHAP explanation ──────────────────────────────────────
+// Tujuan: Kirim request ke /shap dan kembalikan kontribusi fitur.
+// Alasan: Dipisah dari analyzePassword agar analisis utama tetap cepat.
+export async function fetchShapExplanation(password: string): Promise<ShapResult> {
+  const { data } = await api.post<ShapResult>('/shap', { password })
+  return data
 }

@@ -1,24 +1,20 @@
 import { useSearchParams } from 'react-router-dom'
-import { useEffect, useCallback, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { usePasswordStrength } from '@/features/password-checker/hooks/usePasswordStrength'
 import WorkshopInput from '@/features/password-checker/components/WorkshopInput'
 import ResultCard from '@/features/password-checker/components/ResultCard'
 import SecurityBreakdown from '@/features/password-checker/components/SecurityBreakdown'
 import ComparisonPanel from '@/features/password-checker/components/ComparisonPanel'
-import HardeningTiers from '@/features/password-checker/components/HardeningTiers'
-import { generateHardenedAlternatives } from '@/features/password-checker/utils/harden'
-import type { HardenedAlternatives } from '@/features/password-checker/types'
 import { cn } from '@/lib/utils'
 
 // ── Technology ────────────────────────────────────────────
 // Tujuan: halaman Workshop — analisis mendalam, comparison panel,
-//         security breakdown, dan rekomendasi password
+//         dan security breakdown
 function Technology() {
   const [searchParams] = useSearchParams()
   const { result, analyze, reset, isLoading } = usePasswordStrength()
   const [showComparison, setShowComparison] = useState(false)
-  const [alternatives, setAlternatives] = useState<HardenedAlternatives | null>(null)
-  const [showBreakdown, setShowBreakdown] = useState(false) 
+  const [showBreakdown, setShowBreakdown] = useState(false)
 
   // ── handleAnalyze ──────────────────────────────────────
   // Tujuan: jalankan analisis dan reset breakdown visibility saat password baru masuk
@@ -26,25 +22,6 @@ function Technology() {
     const newResult = await analyze(password)
     if (!newResult) return
     setShowBreakdown(false)
-
-    if (newResult.state !== 'strong') {
-      generateHardenedAlternatives(password).then(setAlternatives)
-    } else {
-      setAlternatives(null)
-    }
-  }
-
-  // ── handleRegenerate ───────────────────────────────────
-  // Tujuan: buat ulang rekomendasi dengan password yang sedang aktif
-  const handleRegenerate = useCallback(() => {
-    if (!result) return
-    generateHardenedAlternatives(result.password).then(setAlternatives)
-  }, [result])
-
-  // ── handleTestPassword ─────────────────────────────────
-  // Tujuan: analisis password rekomendasi langsung dari kartu tier
-  function handleTestPassword(password: string) {
-    handleAnalyze(password)
   }
 
   // Baca password dari URL param ?from= saat navigasi dari Home page
@@ -67,7 +44,7 @@ function Technology() {
           </span>
         </h1>
         <p className="mt-4 text-white/50">
-          Experiment with different passwords. Test variations. Generate hardened alternatives.
+          Experiment with different passwords. Test variations side-by-side.
         </p>
       </div>
 
@@ -105,21 +82,13 @@ function Technology() {
         <div className="mt-12">
           <ResultCard
             result={result}
-            onReset={() => { reset(); setAlternatives(null); setShowBreakdown(false) }}
+            onReset={() => { reset(); setShowBreakdown(false) }}
             onOpenWorkshop={() => setShowBreakdown(!showBreakdown)}
             isBreakdownOpen={showBreakdown}
           />
 
           {showBreakdown && (
             <SecurityBreakdown result={result} />
-          )}
-
-          {alternatives && (
-            <HardeningTiers
-              alternatives={alternatives}
-              onRegenerate={handleRegenerate}
-              onTestPassword={handleTestPassword}
-            />
           )}
         </div>
       ) : (
