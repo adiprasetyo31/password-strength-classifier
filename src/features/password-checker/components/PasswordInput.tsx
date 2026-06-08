@@ -15,22 +15,30 @@ type PasswordInputProps = {
   onAnalyze: (password: string) => void
   isLoading?: boolean
   onClear?: () => void
+  onValueChange?: (value: string) => void
 }
 
 // ── PasswordInput ─────────────────────────────────────────
 // Tujuan: input utama dengan show/hide toggle, tombol Check dan Clear,
 //         serta forwardRef agar induk bisa set/clear nilai secara programatik
 const PasswordInput = forwardRef<PasswordInputHandle, PasswordInputProps>(
-function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
+function PasswordInput({ onAnalyze, isLoading = false, onClear, onValueChange }, ref) {
   const [password, setPassword] = useState('')
   const [isVisible, setIsVisible] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  // ── setPasswordValue ───────────────────────────────────
+  // Tujuan: ubah nilai input sekaligus beri tahu induk via onValueChange
+  // Alasan: induk (Home) butuh nilai input live untuk ShapExplainer —
+  //         bukan hanya password yang sudah dianalisis
+  function setPasswordValue(value: string) {
+    setPassword(value)
+    onValueChange?.(value)
+  }
+
   useImperativeHandle(ref, () => ({
-    clear: () => setPassword(''),
-    setValue: (value: string) => {
-      setPassword(value)
-    },
+    clear: () => setPasswordValue(''),
+    setValue: (value: string) => setPasswordValue(value),
   }))
 
   // Dipanggil saat user klik "Check Strength" atau tekan Enter
@@ -42,7 +50,7 @@ function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
   // ── handleClear ────────────────────────────────────────
   // Tujuan: kosongkan input dan panggil callback onClear jika ada
   function handleClear() {
-    setPassword('')
+    setPasswordValue('')
     if (onClear) onClear()
   }
 
@@ -69,7 +77,7 @@ function PasswordInput({ onAnalyze, isLoading = false, onClear }, ref) {
           ref={inputRef}
           type={isVisible ? 'text' : 'password'}
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => setPasswordValue(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Enter password to analyze..."
           autoComplete="off"

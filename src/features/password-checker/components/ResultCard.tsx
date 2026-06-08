@@ -6,13 +6,13 @@ import { motion } from 'motion/react'
 // ── ResultCardProps ───────────────────────────────────────
 // result: hasil analisis password dari ML/rule-based
 // onReset: reset seluruh state ke kondisi awal
-// onOpenWorkshop: toggle visibility SecurityBreakdown
-// onShare: buka modal share (opsional, tidak ada di Technology page)
+// onOpenWorkshop: toggle visibility breakdown detail (opsional)
+// onShare: buka modal share (opsional)
 // isBreakdownOpen: kontrol teks tombol View/Hide Breakdown
 interface ResultCardProps {
   result: PasswordCheckResult
   onReset: () => void
-  onOpenWorkshop: () => void
+  onOpenWorkshop?: () => void
   onShare?: () => void
   isBreakdownOpen?: boolean
 }
@@ -188,12 +188,14 @@ function ResultCard({ result, onReset, onOpenWorkshop, onShare, isBreakdownOpen 
 
       {/* CTA Buttons */}
       <div className="mt-6 flex gap-3 flex-wrap">
-        <button
-          onClick={onOpenWorkshop}
-          className="flex items-center gap-2 rounded-full border border-white/10 bg-ov-elev-2 px-5 py-2.5 text-sm text-white/70 transition-colors hover:text-white"
-        >
-          {isBreakdownOpen ? 'Hide Breakdown ↑' : 'View Full Breakdown →'}
-        </button>
+        {onOpenWorkshop && (
+          <button
+            onClick={onOpenWorkshop}
+            className="flex items-center gap-2 rounded-full border border-white/10 bg-ov-elev-2 px-5 py-2.5 text-sm text-white/70 transition-colors hover:text-white"
+          >
+            {isBreakdownOpen ? 'Hide Breakdown ↑' : 'View Full Breakdown →'}
+          </button>
+        )}
 
         {/* Tombol Share — baru */}
         {onShare && (
