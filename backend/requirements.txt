@@ -10,3 +10,4 @@ zxcvbn==4.4.28
 joblib==1.4.2
 seaborn
 matplotlib
+shap

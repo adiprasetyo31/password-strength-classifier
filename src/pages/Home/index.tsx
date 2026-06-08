@@ -4,17 +4,15 @@ import PasswordInput, { type PasswordInputHandle } from '@/features/password-che
 import ResultCard from '@/features/password-checker/components/ResultCard'
 import ShapExplainer from '@/features/password-checker/components/ShapExplainer'
 import { usePasswordStrength } from '@/features/password-checker/hooks/usePasswordStrength'
-import ShareModal from '@/features/password-checker/components/ShareModal'
 
 // ── Home ──────────────────────────────────────────────────
 // Tujuan: halaman utama — orchestrator alur analisis password:
-//         input → analisis → hasil → share
+//         input → analisis → hasil
 function Home() {
-  const [showShare, setShowShare] = useState(false)
   // Nilai password yang sedang diketik — dipakai ShapExplainer agar penjelasan
   // selalu mengikuti isi input, bukan password terakhir yang dianalisis
   const [currentPassword, setCurrentPassword] = useState('')
-  const { result, analyze, reset, isLoading } = usePasswordStrength()
+  const { result, analyze, reset, isLoading, error } = usePasswordStrength()
   const passwordInputRef = useRef<PasswordInputHandle>(null)
 
   // ── handleAnalyze ──────────────────────────────────────
@@ -42,23 +40,21 @@ function Home() {
         onValueChange={setCurrentPassword}
       />
 
-      {result && (
-        <>
-          <ResultCard
-            result={result}
-            onReset={handleReset}
-            onShare={() => setShowShare(true)}
-          />
-          <ShapExplainer password={currentPassword} className="mt-4" />
-        </>
+      {/* Error state — backend tidak aktif */}
+      {error && !result && (
+        <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-5 py-4 text-sm text-red-400">
+          <p className="font-medium">Backend ML tidak aktif</p>
+          <p className="mt-1 text-red-400/70">
+            Jalankan: <code className="font-mono text-red-300">cd backend &amp;&amp; uvicorn main:app --reload --port 8000</code>
+          </p>
+        </div>
       )}
 
       {result && (
-      <ShareModal
-        show={showShare}
-        result={result}
-        onClose={() => setShowShare(false)}
-      />
+        <>
+          <ResultCard result={result} />
+          <ShapExplainer password={currentPassword} className="mt-4" />
+        </>
       )}
     </section>
   )
