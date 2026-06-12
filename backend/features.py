@@ -1,21 +1,35 @@
 # ── features.py ───────────────────────────────────────────────────────────────
-# Tujuan : Ekstraksi 20 fitur struktural dari satu password.
+# Tujuan : Ekstraksi 25 fitur struktural dari satu password.
 #          File ini adalah satu-satunya sumber kebenaran untuk feature engineering,
 #          baik di training (notebook) maupun di serving (FastAPI).
 # Alasan : Sentralisasi mencegah feature drift — perubahan di sini otomatis
 #          berlaku di kedua tempat.
 #
 # PENTING : Jangan pernah mengubah logika extract_features tanpa melatih ulang
-#           model, karena model sudah difit pada versi ini.
+#           model. Setiap perubahan logika WAJIB menaikkan FEATURE_VERSION,
+#           dan main.py memvalidasi versi ini terhadap payload model saat load.
+#
+# Versi v5 (sinkron dengan notebook "v5-year-corematch"):
+# - TANPA strip: spasi di awal/akhir adalah bagian sah dari password
+#   (" secret " != "secret"); satu-satunya normalisasi adalah cast str
+#   + truncate 100 karakter via normalize_password().
+# - Fitur baru: space_count, has_year, max_digit_run, rockyou_core_match,
+#   ix_core_year (hasil diagnostik error kritis weak->strong pada pola
+#   kata+tahun, mis. mauricio1973 / 1988ponce).
 # ──────────────────────────────────────────────────────────────────────────────
 
 import re
 import string
 import numpy as np
 
+# Versi skema fitur. HARUS sama dengan FEATURE_VERSION di notebook training
+# dan dengan payload["feature_version"] di file model .pkl.
+FEATURE_VERSION = "v5-year-corematch"
+
 # ── ROCKYOU — dimuat sekali saat startup ──────────────────────────────────────
-# Set ini dipakai oleh extract_features() untuk fitur in_rockyou dan
-# rockyou_base_match. Di-populate oleh load_rockyou() di main.py saat startup.
+# Set ini dipakai oleh extract_features() untuk fitur in_rockyou,
+# rockyou_base_match, dan rockyou_core_match.
+# Di-populate oleh load_rockyou() di main.py saat startup.
 ROCKYOU: set[str] = set()
 
 
@@ -23,7 +37,10 @@ def load_rockyou(path: str) -> int:
     """
     Tujuan : Muat rockyou.txt ke set ROCKYOU.
     Alasan : Set membership check O(1); harus dimuat sebelum request pertama.
-    Return : Jumlah password yang dimuat (dipakai untuk verifikasi fingerprint).
+             Entri di-strip+lower saat load karena newline/whitespace di file
+             teks adalah artefak format file, bukan bagian password yang bocor.
+    Return : Jumlah password yang dimuat (dipakai untuk verifikasi fingerprint
+             terhadap payload["rockyou_size"]).
     """
     global ROCKYOU
     try:
@@ -31,36 +48,52 @@ def load_rockyou(path: str) -> int:
             ROCKYOU = {line.strip().lower() for line in f if line.strip()}
         return len(ROCKYOU)
     except FileNotFoundError:
-        # Warning — fitur rockyou akan bernilai 0 dan prediksi akan bergeser.
+        # Fitur rockyou akan bernilai 0 dan prediksi akan bergeser —
+        # main.py harus menolak start jika fingerprint tidak cocok.
         ROCKYOU = set()
         return 0
 
 
+def normalize_password(password) -> str:
+    """
+    Tujuan : SATU-SATUNYA normalisasi yang diizinkan di seluruh pipeline:
+             cast ke str + truncate 100 karakter. TANPA strip.
+    Alasan : Konsistensi representasi — fungsi yang sama dipakai saat
+             pelabelan zxcvbn di training, sehingga fitur di serving
+             selalu melihat string yang identik dengan training.
+             Spasi di awal/akhir adalah sinyal keamanan yang valid.
+    """
+    if password is None:
+        return ""
+    return str(password)[:100]
+
+
 def extract_features(password: str) -> dict:
     """
-    Tujuan : Ekstrak 20 fitur numerik dari satu password string.
-    Alasan : Fitur ini identik dengan yang dipakai saat training model.
-             Urutan kunci dict HARUS konsisten karena DataFrame dibangun
-             dari list dict ini dan kolomnya mengikuti urutan insersi.
+    Tujuan : Ekstrak 25 fitur numerik dari satu password string.
+    Alasan : Fitur ini identik dengan yang dipakai saat training model
+             (notebook section 5, versi v5-year-corematch).
+             Urutan kunci dict dijaga konsisten dengan notebook; di serving,
+             urutan kolom final tetap ditegakkan oleh payload["feature_cols"].
     """
 
-    # ── Normalisasi input ──────────────────────────────────────────────────────
-    # Truncate di 100 karakter untuk stabilitas fitur; konsisten dengan training.
-    pw_raw = str(password).strip() if password is not None else ""
-    if len(pw_raw) == 0:
-        pw = ""
-        n = 1   # Hindari division by zero
-    else:
-        pw = pw_raw[:100]
-        n = len(pw)
+    # ── Normalisasi input (TANPA strip) ────────────────────────────────────────
+    pw = normalize_password(password)
+    n_real = len(pw)
+    n = max(n_real, 1)  # Pengaman pembagian; "length" tetap memakai n_real
+                        # sehingga password kosong menghasilkan length=0,
+                        # identik dengan training.
 
     pw_lower = pw.lower()
 
     # ── Fitur struktural dasar ─────────────────────────────────────────────────
-    upper = sum(c.isupper() for c in pw)
-    lower = sum(c.islower() for c in pw)
-    digit = sum(c.isdigit() for c in pw)
+    upper  = sum(c.isupper() for c in pw)
+    lower  = sum(c.islower() for c in pw)
+    digit  = sum(c.isdigit() for c in pw)
     symbol = sum(c in string.punctuation for c in pw)
+    space  = pw.count(" ")  # Spasi: bukan upper/lower/digit/punctuation,
+                            # dihitung eksplisit sebagai sinyal tersendiri.
+
     unique_chars = len(set(pw))
 
     # Entropy Shannon dari distribusi karakter aktual dalam password
@@ -68,11 +101,12 @@ def extract_features(password: str) -> dict:
     entropy = -sum(p * np.log2(p) for p in prob_e) if prob_e else 0.0
 
     feat: dict = {
-        "length":       n,
+        "length":       n_real,
         "upper":        upper,
         "lower":        lower,
         "digit":        digit,
         "symbol":       symbol,
+        "space_count":  space,
         "entropy":      entropy,
         "unique_chars": unique_chars,
         "unique_ratio": unique_chars / n,
@@ -92,26 +126,53 @@ def extract_features(password: str) -> dict:
             pw_lower,
         ))),
 
-        # Karakter yang diulang ≥3 kali berturut-turut
+        # Karakter yang diulang >=3 kali berturut-turut
         "has_repeated": int(bool(re.search(r"(.)\1{2,}", pw))),
 
         # Berapa tipe karakter yang hadir: upper / lower / digit / symbol
         "char_variety": sum([upper > 0, lower > 0, digit > 0, symbol > 0]),
     }
 
+    # ── Fitur pola tanggal/tahun (v5) ──────────────────────────────────────────
+    # Hasil diagnostik error weak->strong: pola dominan adalah kata/nama +
+    # tahun (mauricio1973, western1985, 1988ponce) dan tanggal penuh /
+    # string dominan-digit (22031976g, 0147852369a). zxcvbn menghukum pola
+    # ini lewat date matcher; fitur struktural lama buta terhadapnya.
+    feat["has_year"] = int(bool(re.search(r"(19[0-9]{2}|20[0-2][0-9])", pw)))
+
+    # Run digit terpanjang — menangkap string dominan-digit dan tanggal penuh
+    _druns = re.findall(r"\d+", pw)
+    feat["max_digit_run"] = max((len(r) for r in _druns), default=0)
+
     # ── Fitur rockyou ──────────────────────────────────────────────────────────
-    # Cek apakah password (lowercase) ada persis di ROCKYOU
+    # Lookup pada string mentah lower-case, TANPA strip — konsekuensi dari
+    # prinsip "setiap karakter adalah sinyal": " secret " adalah password
+    # berbeda dari "secret", statusnya di daftar kebocoran juga berbeda.
     feat["in_rockyou"] = int(pw_lower in ROCKYOU)
 
-    # Buang digit/simbol di akhir lalu cek base-nya di ROCKYOU
-    # Contoh: "mandiri88" → base "mandiri" → cek di ROCKYOU
+    # Base match (konservatif): buang digit/simbol di AKHIR saja.
+    # Contoh: "mandiri88" -> "mandiri". Menangkap kata bocor berawalan
+    # digit-sebagai-bagian-kata (4ever123 -> "4ever") yang core match
+    # justru rusakkan.
     base = re.sub(r"[\d\W]+$", "", pw_lower)
     feat["rockyou_base_match"] = int(len(base) >= 3 and base in ROCKYOU)
+
+    # Core match (v5, agresif): buang digit/simbol/underscore di AWAL dan
+    # akhir — base match buta terhadap digit di depan (1988ponce, 008gustavo).
+    # base & core dipertahankan keduanya: korelasi 0.93 tetapi masing-masing
+    # punya cakupan eksklusif (base-only 1.871 baris, core-only 17.788 baris
+    # pada dataset training).
+    core = re.sub(r"^[\d\W_]+|[\d\W_]+$", "", pw_lower)
+    feat["rockyou_core_match"] = int(len(core) >= 3 and core in ROCKYOU)
 
     # ── Fitur interaksi ────────────────────────────────────────────────────────
     # Fitur silang yang menangkap hubungan non-linear antar fitur dasar
     feat["ix_length_entropy"]      = feat["length"] * feat["entropy"]
     feat["ix_length_unique_ratio"] = feat["length"] * feat["unique_ratio"]
     feat["ix_entropy_unique"]      = feat["entropy"] * feat["unique_chars"]
+
+    # Interaksi tajam (v5): kata-bocor + tahun = pola word+year klasik
+    # yang menjadi sumber utama error kritis weak->strong sebelum v5.
+    feat["ix_core_year"] = feat["rockyou_core_match"] * feat["has_year"]
 
     return feat

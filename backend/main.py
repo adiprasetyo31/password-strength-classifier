@@ -1,15 +1,20 @@
 # ── main.py ───────────────────────────────────────────────────────────────────
 # Tujuan : FastAPI backend untuk Obsidian Vault.
 #          Melayani dua endpoint: /analyze (klasifikasi) dan /shap (penjelasan).
-# Alasan : Model RF menggantikan XGBoost; thresholds dimuat dari payload .pkl
-#          bukan hardcoded; SHAP explainer dibangun sekali saat startup.
+# Alasan : Frontend hanya menampilkan level kekuatan password + analisis SHAP,
+#          sehingga crack-times, security-issues, dan metrics dihapus dari API.
+#          Thresholds dimuat dari payload .pkl (bukan hardcoded);
+#          SHAP explainer dibangun sekali saat startup.
+#
+# Konsistensi training-serving ditegakkan MEKANIS saat startup:
+# 1. payload["feature_version"] harus == features.FEATURE_VERSION
+# 2. Jumlah kata rockyou yang dimuat harus == payload["rockyou_size"]
+# 3. extract_features() harus menghasilkan semua kolom model
+# Jika salah satu gagal, server MENOLAK START — server yang mati dengan
+# pesan jelas lebih baik daripada server yang menyajikan prediksi salah.
 # ──────────────────────────────────────────────────────────────────────────────
 
 import os
-import math
-import string
-import re
-from collections import Counter
 from contextlib import asynccontextmanager
 
 import joblib
@@ -20,21 +25,53 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from features import extract_features, load_rockyou
+from features import extract_features, load_rockyou, FEATURE_VERSION
 
 # ── Konfigurasi path via env var (fleksibel untuk berbagai environment) ────────
 # Alasan: Hindari hardcoded path agar mudah diubah saat deploy.
 MODEL_PATH   = os.getenv("MODEL_PATH",   "model/password_classifier_structural.pkl")
-ROCKYOU_PATH = os.getenv("ROCKYOO_PATH", "dataset/rockyou.txt")
+ROCKYOU_PATH = os.getenv("ROCKYOU_PATH", "dataset/rockyou.txt")
 
-# ── Mapping label ML → label frontend ─────────────────────────────────────────
-# Model mengeluarkan "medium"; frontend mengharapkan "moderate".
-_ML_TO_UI: dict[str, str] = {"weak": "weak", "medium": "moderate", "strong": "strong"}
-_SCORE:      dict[str, int] = {"weak": 20, "moderate": 55, "strong": 85}
+# ── Label level untuk frontend ────────────────────────────────────────────────
+# Label ML dipakai apa adanya (weak/medium/strong), tanpa penggantian nama
+# level di lapisan API — konsisten dengan notebook, payload, dan laporan.
+_SCORE:      dict[str, int] = {"weak": 20, "medium": 55, "strong": 85}
 _LEVEL_TEXT: dict[str, str] = {
-    "weak":     "WEAK SECURITY LEVEL",
-    "moderate": "MODERATE SECURITY LEVEL",
-    "strong":   "STRONG SECURITY LEVEL",
+    "weak":   "WEAK SECURITY LEVEL",
+    "medium": "MEDIUM SECURITY LEVEL",
+    "strong": "STRONG SECURITY LEVEL",
+}
+
+# ── Label fitur Bahasa Indonesia untuk panel SHAP di frontend ─────────────────
+# Satu sumber kebenaran di backend: frontend cukup menampilkan
+# `feature_label` dari response /shap, tanpa mapping sendiri — sehingga
+# fitur baru di versi berikutnya otomatis berlabel benar tanpa rilis frontend.
+_FEATURE_LABELS: dict[str, str] = {
+    "length":                 "Panjang password",
+    "upper":                  "Jumlah huruf kapital",
+    "lower":                  "Jumlah huruf kecil",
+    "digit":                  "Jumlah angka",
+    "symbol":                 "Jumlah simbol",
+    "space_count":            "Jumlah spasi",
+    "entropy":                "Entropi karakter",
+    "unique_chars":           "Jumlah karakter unik",
+    "unique_ratio":           "Rasio karakter unik",
+    "digit_ratio":            "Rasio angka",
+    "symbol_ratio":           "Rasio simbol",
+    "upper_ratio":            "Rasio huruf kapital",
+    "common_pattern":         "Mengandung pola umum",
+    "has_sequential":         "Mengandung karakter sekuensial",
+    "has_repeated":           "Mengandung karakter berulang",
+    "char_variety":           "Variasi tipe karakter",
+    "has_year":               "Mengandung tahun (19xx/20xx)",
+    "max_digit_run":          "Deret angka terpanjang",
+    "in_rockyou":             "Cocok persis di RockYou",
+    "rockyou_base_match":     "Kata dasar ada di RockYou",
+    "rockyou_core_match":     "Kata inti ada di RockYou",
+    "ix_length_entropy":      "Interaksi panjang × entropi",
+    "ix_length_unique_ratio": "Interaksi panjang × rasio unik",
+    "ix_entropy_unique":      "Interaksi entropi × karakter unik",
+    "ix_core_year":           "Interaksi kata bocor × tahun",
 }
 
 # ── State global — diisi saat startup, read-only saat serving ─────────────────
@@ -79,6 +116,8 @@ def _predict(password: str) -> tuple[int, np.ndarray, np.ndarray]:
     """
     Tujuan : Ekstrak fitur, prediksi kelas, kembalikan index + proba + array fitur.
     Alasan : Dipakai bersama oleh /analyze dan /shap agar logikanya konsisten.
+             Input TIDAK di-strip — " secret " != "secret"; satu-satunya
+             normalisasi (truncate 100) terjadi di dalam extract_features().
     """
     feat     = extract_features(password)
     feat_df  = pd.DataFrame([feat])[_feature_cols]
@@ -91,125 +130,12 @@ def _predict(password: str) -> tuple[int, np.ndarray, np.ndarray]:
     return pred, proba, feat_arr
 
 
-# ── Rule-based helpers untuk metrics dan issues ───────────────────────────────
-
-def _compute_metrics(password: str) -> dict:
-    """
-    Tujuan : Hitung skor entropy, diversity, dan pattern (0–100) secara rule-based.
-    Alasan : Frontend membutuhkan tiga angka ini untuk SecurityBreakdown.
-             Tidak menggunakan output ML karena ini adalah informasi tambahan
-             yang sifatnya kontinyu dan butuh explainability tersendiri.
-    """
-    n = len(password) or 1
-
-    # Entropy Shannon dari distribusi karakter aktual
-    counts   = Counter(password)
-    probs    = [c / n for c in counts.values()]
-    ent_bits = -sum(p * math.log2(p) for p in probs) if probs else 0.0
-    entropy_score = min(100.0, (ent_bits / 5.0) * 100)
-
-    # Diversity: variasi tipe karakter + rasio karakter unik
-    has_up  = any(c.isupper() for c in password)
-    has_lo  = any(c.islower() for c in password)
-    has_di  = any(c.isdigit() for c in password)
-    has_sy  = any(c in string.punctuation for c in password)
-    variety = sum([has_up, has_lo, has_di, has_sy]) / 4
-    uniq    = len(set(password)) / n
-    diversity_score = min(100.0, (variety * 0.6 + uniq * 0.4) * 100)
-
-    # Pattern: lebih banyak pola berbahaya = skor lebih rendah
-    pw_low      = password.lower()
-    has_seq     = bool(re.search(r"(0123|1234|2345|3456|4567|5678|6789|abcd|qwer|asdf)", pw_low))
-    has_rep     = bool(re.search(r"(.)\1{2,}", password))
-    has_common  = any(p in pw_low for p in ["123", "password", "qwerty", "admin", "iloveyou"])
-    n_patterns  = sum([has_seq, has_rep, has_common])
-    pattern_score = max(0.0, 100.0 - n_patterns * 33)
-
-    return {
-        "entropy":   round(entropy_score, 1),
-        "diversity": round(diversity_score, 1),
-        "pattern":   round(pattern_score, 1),
-    }
-
-
-def _compute_crack_times(password: str) -> dict:
-    """
-    Tujuan : Estimasi waktu brute-force berdasarkan kompleksitas charset dan panjang.
-    Alasan : Tiga tier hardware (consumer/enterprise/nationState) memberi konteks
-             nyata tentang seberapa cepat password bisa di-crack.
-    Hash rate (bcrypt-like) : RTX 4090 ~100k/s, 100-GPU ~10M/s, botnet ~1B/s
-    """
-    has_lo = any(c.islower() for c in password)
-    has_up = any(c.isupper() for c in password)
-    has_di = any(c.isdigit() for c in password)
-    has_sy = any(c in string.punctuation for c in password)
-
-    charset = (26 if has_lo else 0) + (26 if has_up else 0) + \
-              (10 if has_di else 0) + (32 if has_sy else 0)
-    charset = max(charset, 26)   # Fallback agar tidak nol
-
-    # Rata-rata ditemukan di tengah ruang pencarian
-    guesses = (charset ** max(len(password), 1)) / 2.0
-
-    return {
-        "consumer":    guesses / 1e5,
-        "enterprise":  guesses / 1e7,
-        "nationState": guesses / 1e9,
-    }
-
-
-def _generate_issues(password: str, state: str) -> list[dict]:
-    """
-    Tujuan : Hasilkan daftar SecurityIssue berdasarkan state ML dan analisis password.
-    Alasan : Issue disesuaikan dengan level — strong hanya tampilkan hal positif,
-             moderate hanya warn, weak tampilkan semua masalah konkret.
-    """
-    n      = len(password)
-    pw_low = password.lower()
-
-    has_up     = any(c.isupper() for c in password)
-    has_lo     = any(c.islower() for c in password)
-    has_di     = any(c.isdigit() for c in password)
-    has_sy     = any(c in string.punctuation for c in password)
-    has_seq    = bool(re.search(r"(0123|1234|2345|3456|4567|5678|6789|abcd|qwer|asdf)", pw_low))
-    has_rep    = bool(re.search(r"(.)\1{2,}", password))
-    has_common = any(p in pw_low for p in ["123", "password", "qwerty", "admin", "iloveyou"])
-
-    if state == "strong":
-        issues = [{"type": "good", "text": "Lulus klasifikasi ML sebagai password kuat"}]
-        if n >= 12: issues.append({"type": "good", "text": f"Panjang bagus ({n} karakter)"})
-        if has_sy:  issues.append({"type": "good", "text": "Mengandung simbol"})
-        if has_up and has_lo: issues.append({"type": "good", "text": "Campuran huruf besar dan kecil"})
-        return issues
-
-    if state == "moderate":
-        issues = []
-        if n < 12:          issues.append({"type": "warn", "text": "Pertimbangkan panjang 12+ karakter"})
-        if not has_sy:      issues.append({"type": "warn", "text": "Menambahkan simbol akan meningkatkan kekuatan"})
-        if not (has_up and has_lo): issues.append({"type": "warn", "text": "Campurkan huruf besar dan kecil"})
-        if has_seq:         issues.append({"type": "warn", "text": "Mengandung pola sekuensial"})
-        if not issues:      issues.append({"type": "warn", "text": "Password dapat diperkuat"})
-        return issues
-
-    # weak
-    issues = []
-    if n < 8:               issues.append({"type": "bad",  "text": "Terlalu pendek (kurang dari 8 karakter)"})
-    elif n < 12:            issues.append({"type": "bad",  "text": "Pendek (kurang dari 12 karakter)"})
-    if has_common:          issues.append({"type": "bad",  "text": "Mengandung pola yang sangat umum"})
-    if has_seq:             issues.append({"type": "bad",  "text": "Mengandung karakter sekuensial"})
-    if has_rep:             issues.append({"type": "bad",  "text": "Mengandung karakter berulang"})
-    if not has_up:          issues.append({"type": "warn", "text": "Tidak ada huruf kapital"})
-    if not has_di:          issues.append({"type": "warn", "text": "Tidak ada angka"})
-    if not has_sy:          issues.append({"type": "warn", "text": "Tidak ada simbol"})
-    if not issues:          issues.append({"type": "bad",  "text": "Password terlalu mudah ditebak"})
-    return issues
-
-
 # ── Startup / shutdown lifecycle ───────────────────────────────────────────────
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     """
-    Tujuan : Muat model, ROCKYOU, dan bangun SHAP explainer sekali saat startup.
+    Tujuan : Muat model, ROCKYOU, validasi fingerprint, dan bangun SHAP
+             explainer sekali saat startup.
     Alasan : Operasi ini mahal; muat sekali dan simpan di state global
              agar setiap request tidak perlu memuatnya ulang.
     """
@@ -222,6 +148,17 @@ async def _lifespan(app: FastAPI):
     _feature_cols = payload["feature_cols"]
     _class_names  = payload["class_names"]
     _thresholds   = np.array(payload["thresholds"], dtype=float)
+
+    # 1b. Verifikasi versi skema fitur — mencegah model v5 disajikan
+    #     dengan features.py versi lain (atau sebaliknya).
+    model_ver = payload.get("feature_version")
+    if model_ver != FEATURE_VERSION:
+        raise RuntimeError(
+            f"[startup] Feature version mismatch: model={model_ver!r}, "
+            f"serving={FEATURE_VERSION!r}. Sinkronkan features.py dengan "
+            f"notebook training, atau deploy model yang sesuai."
+        )
+    print(f"[startup] Feature version OK: {model_ver}")
 
     # 2. Load ROCKYOU dan verifikasi fingerprint
     print(f"[startup] Loading ROCKYOU from {ROCKYOU_PATH} ...")
@@ -241,12 +178,20 @@ async def _lifespan(app: FastAPI):
         raise RuntimeError(f"[startup] Fitur hilang dari extract_features(): {missing}")
 
     # 4. Build SHAP explainer
-    # TreeExplainer untuk RF/XGB tidak membutuhkan background data.
-    # Dibangun dari classifier asli (bukan Pipeline wrapper).
-    clf        = _get_clf(_model)
+    # TreeExplainer untuk RF/XGB; model non-tree ditolak dengan pesan jelas.
+    clf = _get_clf(_model)
+    _clf_type = type(clf).__name__
+    if _clf_type not in ("RandomForestClassifier", "XGBClassifier"):
+        raise RuntimeError(
+            f"[startup] Endpoint /shap memakai TreeExplainer dan hanya "
+            f"mendukung model tree (RF/XGBoost); model termuat: {_clf_type}. "
+            f"Sesuaikan explainer jika model final berganti."
+        )
     _explainer = shap.TreeExplainer(clf)
-    print(f"[startup] SHAP explainer ready ({type(clf).__name__}).")
+    print(f"[startup] SHAP explainer ready ({_clf_type}).")
 
+    print(f"[startup] Model: {payload.get('model_name')} "
+          f"[{payload.get('condition')}] | Thresholds: {payload.get('thresholds')}")
     print("[startup] Backend siap melayani request.")
     yield
 
@@ -264,34 +209,20 @@ app.add_middleware(
 
 # ── Request / Response schemas ─────────────────────────────────────────────────
 class PasswordRequest(BaseModel):
+    # PENTING: password TIDAK boleh di-strip/dinormalisasi di lapisan mana pun
+    # (frontend, pydantic, endpoint) — " secret " != "secret".
     password: str
 
-class _Metrics(BaseModel):
-    entropy:   float
-    diversity: float
-    pattern:   float
-
-class _CrackTimes(BaseModel):
-    consumer:    float
-    enterprise:  float
-    nationState: float
-
-class _Issue(BaseModel):
-    type: str   # 'bad' | 'warn' | 'good'
-    text: str
-
 class AnalyzeResponse(BaseModel):
-    score:      int
-    state:      str
-    levelText:  str
-    metrics:    _Metrics
-    crackTimes: _CrackTimes
-    issues:     list[_Issue]
+    score:     int
+    state:     str
+    levelText: str
 
 class _Contribution(BaseModel):
-    feature:   str
-    value:     float
-    direction: str   # 'supports' | 'opposes'
+    feature:       str   # nama fitur mentah (untuk debugging/log)
+    feature_label: str   # label Bahasa Indonesia siap tampil di frontend
+    value:         float
+    direction:     str   # 'supports' | 'opposes'
 
 class ShapResponse(BaseModel):
     label:         str
@@ -305,37 +236,34 @@ class ShapResponse(BaseModel):
 @app.get("/health")
 def health():
     """Tujuan: Health check — pastikan model sudah termuat."""
-    return {"status": "ok", "model_loaded": _model is not None}
+    return {
+        "status": "ok",
+        "model_loaded": _model is not None,
+        "feature_version": FEATURE_VERSION,
+    }
 
 
 @app.post("/analyze", response_model=AnalyzeResponse)
 def analyze(body: PasswordRequest):
     """
-    Tujuan : Klasifikasikan kekuatan password dan kembalikan metrik lengkap.
-    Alasan : Response shape dipertahankan sama dengan versi sebelumnya agar
-             frontend tidak perlu berubah selain menerima label yang lebih akurat.
+    Tujuan : Klasifikasikan kekuatan password.
+    Alasan : Frontend hanya menampilkan level kekuatan (score/state/levelText);
+             crack-times, issues, dan metrics sudah tidak dipakai dan dihapus.
     """
     password = body.password
 
     if not password:
         return AnalyzeResponse(
             score=0, state="weak", levelText=_LEVEL_TEXT["weak"],
-            metrics=_Metrics(entropy=0, diversity=0, pattern=0),
-            crackTimes=_CrackTimes(consumer=0, enterprise=0, nationState=0),
-            issues=[_Issue(type="bad", text="Password tidak boleh kosong")],
         )
 
     pred_idx, _proba, _feat_arr = _predict(password)
-    ml_label = _class_names[pred_idx]
-    state    = _ML_TO_UI.get(ml_label, ml_label)
+    state = _class_names[pred_idx]   # weak / medium / strong — apa adanya
 
     return AnalyzeResponse(
-        score      = _SCORE[state],
-        state      = state,
-        levelText  = _LEVEL_TEXT[state],
-        metrics    = _Metrics(**_compute_metrics(password)),
-        crackTimes = _CrackTimes(**_compute_crack_times(password)),
-        issues     = [_Issue(**i) for i in _generate_issues(password, state)],
+        score     = _SCORE[state],
+        state     = state,
+        levelText = _LEVEL_TEXT[state],
     )
 
 
@@ -351,13 +279,12 @@ def explain(body: PasswordRequest):
     if not password:
         return ShapResponse(
             label="weak", confidence=1.0,
-            probabilities={"weak": 1.0, "moderate": 0.0, "strong": 0.0},
+            probabilities={"weak": 1.0, "medium": 0.0, "strong": 0.0},
             contributions=[],
         )
 
     pred_idx, proba, feat_arr = _predict(password)
-    ml_label = _class_names[pred_idx]
-    state    = _ML_TO_UI.get(ml_label, ml_label)
+    state = _class_names[pred_idx]   # weak / medium / strong — apa adanya
 
     # Hitung SHAP untuk sampel ini (shape bergantung versi shap — helper menangani)
     shap_raw = _explainer.shap_values(feat_arr)
@@ -369,22 +296,21 @@ def explain(body: PasswordRequest):
 
     contributions = [
         _Contribution(
-            feature   = _feature_cols[int(i)],
-            value     = float(sv[int(i)]),
-            direction = "supports" if sv[int(i)] > 0 else "opposes",
+            feature       = _feature_cols[int(i)],
+            feature_label = _FEATURE_LABELS.get(
+                _feature_cols[int(i)], _feature_cols[int(i)]
+            ),
+            value         = float(sv[int(i)]),
+            direction     = "supports" if sv[int(i)] > 0 else "opposes",
         )
         for i in top_idx
     ]
 
-    # Map probabilitas ke label frontend (medium → moderate)
-    proba_mapped = {
-        _ML_TO_UI.get(_class_names[i], _class_names[i]): float(proba[i])
-        for i in range(len(_class_names))
-    }
-
     return ShapResponse(
         label         = state,
         confidence    = float(proba[pred_idx]),
-        probabilities = proba_mapped,
+        probabilities = {
+            _class_names[i]: float(proba[i]) for i in range(len(_class_names))
+        },
         contributions = contributions,
     )

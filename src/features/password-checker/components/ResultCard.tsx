@@ -11,25 +11,25 @@ interface ResultCardProps {
 // ── Posisi arc tetap per kelas ─────────────────────────────
 // Alasan: model adalah 3-class classifier; arc proporsional ke angka kontinu
 // menyesatkan. Tiga posisi tetap lebih jujur secara akademis.
-const ARC_FILL  = { weak: 1 / 3, moderate: 2 / 3, strong: 1 } as const
+const ARC_FILL  = { weak: 1 / 3, medium: 2 / 3, strong: 1 } as const
 const ARC_COLOR = {
-  weak:     '#EF4444',
-  moderate: '#EAB308',
-  strong:   '#22C55E',
+  weak:   '#EF4444',
+  medium: '#EAB308',
+  strong: '#22C55E',
 } as const
 
 // ── STATE_CONFIG ──────────────────────────────────────────
 // Tujuan: label, teks badge, dan warna track ring per kelas password
 const STATE_CONFIG = {
-  weak:     { label: 'WEAK',   badge: 'VULNERABLE',        trackColor: 'rgba(239,68,68,0.12)'  },
-  moderate: { label: 'MEDIUM', badge: 'MODERATE SECURITY', trackColor: 'rgba(245,158,11,0.12)' },
-  strong:   { label: 'STRONG', badge: 'BULLETPROOF',       trackColor: 'rgba(16,185,129,0.12)' },
+  weak:   { label: 'WEAK',   badge: 'VULNERABLE',      trackColor: 'rgba(239,68,68,0.12)'  },
+  medium: { label: 'MEDIUM', badge: 'MEDIUM SECURITY', trackColor: 'rgba(245,158,11,0.12)' },
+  strong: { label: 'STRONG', badge: 'BULLETPROOF',     trackColor: 'rgba(16,185,129,0.12)' },
 } as const
 
 // ── ShieldIcon — ikon perisai per kelas password ──────────────────────────
 // Tujuan: Representasi visual intuitif kekuatan password.
-// Weak = perisai retak (merah), Moderate = solid (kuning), Strong = bintang (hijau).
-function ShieldIcon({ state }: { state: 'weak' | 'moderate' | 'strong' }) {
+// Weak = perisai retak (merah), Medium = solid (kuning), Strong = bintang (hijau).
+function ShieldIcon({ state }: { state: 'weak' | 'medium' | 'strong' }) {
   if (state === 'weak') return (
     <svg width="72" height="72" viewBox="0 0 24 24" fill="none">
       <path d="M12 2L3 6v5.5c0 5.3 3.8 10.3 9 11.5 5.2-1.2 9-6.2 9-11.5V6L12 2z"
@@ -41,7 +41,7 @@ function ShieldIcon({ state }: { state: 'weak' | 'moderate' | 'strong' }) {
             strokeLinecap="round" strokeLinejoin="round"/>
     </svg>
   )
-  if (state === 'moderate') return (
+  if (state === 'medium') return (
     <svg width="72" height="72" viewBox="0 0 24 24" fill="none">
       <path d="M12 2L3 6v5.5c0 5.3 3.8 10.3 9 11.5 5.2-1.2 9-6.2 9-11.5V6L12 2z"
             fill="#D97706"/>
@@ -77,7 +77,7 @@ function ResultCard({ result }: ResultCardProps) {
     className={cn(
         'relative mx-auto mt-8 max-w-2xl overflow-hidden rounded-2xl border bg-ov-elev-1 p-8',
         result.state === 'weak' && 'border-ov-red/20',
-        result.state === 'moderate' && 'border-ov-yellow/20',
+        result.state === 'medium' && 'border-ov-yellow/20',
         result.state === 'strong' && 'border-ov-green/20',
     )}
     initial={{ opacity: 0, y: 24 }}
@@ -155,9 +155,9 @@ function ResultCard({ result }: ResultCardProps) {
         {/* Badge */}
         <span className={cn(
           'rounded-full border px-4 py-1 text-[10px] font-semibold tracking-widest',
-          result.state === 'weak'     && 'border-red-500/30 bg-red-500/15 text-red-300',
-          result.state === 'moderate' && 'border-amber-500/30 bg-amber-500/15 text-amber-300',
-          result.state === 'strong'   && 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
+          result.state === 'weak'   && 'border-red-500/30 bg-red-500/15 text-red-300',
+          result.state === 'medium' && 'border-amber-500/30 bg-amber-500/15 text-amber-300',
+          result.state === 'strong' && 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
         )}>
           {config.badge}
         </span>

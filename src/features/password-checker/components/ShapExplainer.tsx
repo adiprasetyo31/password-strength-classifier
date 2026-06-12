@@ -9,35 +9,9 @@ interface ShapExplainerProps {
   className?: string
 }
 
-// ── FEATURE_LABELS ────────────────────────────────────────
-// Tujuan: terjemahkan nama kolom fitur (bahasa training) ke label Bahasa Indonesia
-// Alasan: nama mentah seperti "ix_length_entropy" tidak ramah-pengguna di UI
-const FEATURE_LABELS: Record<string, string> = {
-  length:                 'Panjang password',
-  upper:                  'Jumlah huruf kapital',
-  lower:                  'Jumlah huruf kecil',
-  digit:                  'Jumlah angka',
-  symbol:                 'Jumlah simbol',
-  entropy:                'Entropi karakter',
-  unique_chars:           'Jumlah karakter unik',
-  unique_ratio:           'Rasio karakter unik',
-  digit_ratio:            'Rasio angka',
-  symbol_ratio:           'Rasio simbol',
-  upper_ratio:            'Rasio huruf kapital',
-  common_pattern:         'Mengandung pola umum',
-  has_sequential:         'Karakter berurutan (mis. "1234")',
-  has_repeated:           'Karakter berulang (mis. "aaa")',
-  char_variety:           'Variasi tipe karakter',
-  in_rockyou:             'Cocok persis di RockYou',
-  rockyou_base_match:     'Mirip kata dasar di RockYou',
-  ix_length_entropy:      'Interaksi panjang × entropi',
-  ix_length_unique_ratio: 'Interaksi panjang × rasio unik',
-  ix_entropy_unique:      'Interaksi entropi × keunikan',
-}
-
 // Label tampilan & warna untuk tiga kelas kekuatan
-const LABEL_TEXT: Record<StrengthLevel, string> = { weak: 'Lemah', moderate: 'Sedang', strong: 'Kuat' }
-const STATE_BAR: Record<StrengthLevel, string> = { weak: 'bg-ov-red', moderate: 'bg-ov-yellow', strong: 'bg-ov-green' }
+const LABEL_TEXT: Record<StrengthLevel, string> = { weak: 'Lemah', medium: 'Sedang', strong: 'Kuat' }
+const STATE_BAR: Record<StrengthLevel, string> = { weak: 'bg-ov-red', medium: 'bg-ov-yellow', strong: 'bg-ov-green' }
 
 // ── ShapExplainer ─────────────────────────────────────────
 // Tujuan: tombol manual untuk memuat & menampilkan penjelasan SHAP —
@@ -150,7 +124,7 @@ function ShapExplainer({ password, className }: ShapExplainerProps) {
                         return (
                           <div key={c.feature} className="flex items-center gap-3">
                             <span className="w-40 shrink-0 text-right text-xs text-white/50">
-                              {FEATURE_LABELS[c.feature] ?? c.feature}
+                              {c.feature_label}
                             </span>
                             <div className="relative h-4 flex-1">
                               <div className="absolute inset-y-0 left-1/2 w-px bg-white/10" />
