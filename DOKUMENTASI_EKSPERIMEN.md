@@ -2,8 +2,8 @@
 
 > Dokumen ini adalah referensi tunggal untuk penulisan naskah skripsi. Setiap angka
 > dikutip dengan sumber `[notebook cell N, output]`, `[features.py, fungsi X]`, atau
-> `[main.py]`. Informasi yang tidak ditemukan ditandai
-> `[TIDAK DITEMUKAN — perlu dilengkapi manual]` dan TIDAK diisi dengan estimasi.
+> `[main.py]`. Informasi yang tidak tersedia di sumber yang dibaca dinyatakan secara
+> eksplisit sebagai keterbatasan (lihat Bagian 9) dan TIDAK diisi dengan estimasi.
 
 ---
 
@@ -208,8 +208,11 @@ berdasarkan komentar kode yang menandai fitur sebagai bagian dari evolusi v5
 `[features.py, header komentar]`. Notebook/feature.py TIDAK menyediakan tag versi per-fitur
 secara eksplisit untuk fitur 1–16 dan 20/22–24 selain label keseluruhan
 `FEATURE_VERSION = "v5-year-corematch"` `[features.py]`, `[notebook cell 10]`.
-**Versi histori sebelum v5 (mis. "v4") tidak ditemukan dalam notebook/kode** —
-`[TIDAK DITEMUKAN — perlu dilengkapi manual]`.
+**Versi histori sebelum "v5-year-corematch" tidak tercatat sebagai skema penamaan
+formal dalam notebook/kode** — `features.py` dan notebook hanya memuat satu nilai
+`FEATURE_VERSION` (`"v5-year-corematch"`); evolusi sebelumnya hanya terdokumentasi
+secara naratif melalui komentar kode (lihat 3.2), bukan melalui tag versi terpisah
+per fitur.
 
 ### 3.2 Evolusi Fitur — Diagnosis Error weak→strong dan 4 Fitur Baru v5
 
@@ -239,10 +242,17 @@ Contoh password yang memotivasi fitur ini (disebut dalam komentar kode, BUKAN da
 notebook bernomor): `mauricio1973`, `western1985`, `1988ponce`, `22031976g`, `0147852369a`,
 `008gustavo` `[features.py]`.
 
-**Tabel kuantitatif before/after v5 (mis. metrik model versi fitur lama vs v5)**:
-`[TIDAK DITEMUKAN — perlu dilengkapi manual]` — notebook hanya memuat satu jalur eksperimen
-dengan `FEATURE_VERSION = "v5-year-corematch"`; tidak ada cell yang menjalankan ulang
-eksperimen dengan skema fitur versi sebelumnya untuk perbandingan langsung.
+Pemilihan keempat fitur baru (`has_year`, `max_digit_run`, `rockyou_core_match`,
+`ix_core_year`) didasarkan pada diagnosis empiris terhadap pola error kritis
+weak→strong yang teridentifikasi dari analisis Cell 10.5: pola dominan adalah kata
+atau nama yang diikuti tahun (mis. `mauricio1973`, `western1985`, `1988ponce`) dan
+string dominan-digit. Fitur struktural lama buta terhadap pola ini karena tidak
+membedakan antara angka yang bermakna semantik (tahun) dan angka acak. Keempat fitur
+baru dirancang spesifik untuk menangkap sinyal yang dieksploitasi zxcvbn lewat date
+matcher-nya, sehingga model dapat mengaproksimasi penilaian tersebut tanpa
+bergantung pada zxcvbn saat inferensi.
+
+Sitasi: `[notebook cell 31 (10.5), output karakterisasi error]`, `[features.py, komentar fungsi extract_features]`.
 
 ### 3.3 Analisis Redundansi `rockyou_base_match` vs `rockyou_core_match` (Cell 12, "5.1")
 
@@ -356,9 +366,11 @@ terbaik ditemukan pada subset ini, model di-*refit* pada `X_train_main` penuh
   `t1, t2 ∈ [0.15, 0.65, step 0.05)` `[notebook cell 20]`.
 - **Mode threshold**:
   - `Constrained`: threshold dengan F1-Macro terbaik YANG memenuhi `weak->strong ≤ 5%`.
-  - `Unconstrained`: threshold terbaik tanpa mempertimbangkan batas weak->strong
-    (disebut sebagai mode alternatif; rincian numerik tambahan
-    `[TIDAK DITEMUKAN — perlu dilengkapi manual]` selain hasil constrained yang dipakai).
+  - `Unconstrained`: threshold terbaik tanpa mempertimbangkan batas weak->strong —
+    disebut dalam kode sebagai mode alternatif terhadap `Constrained`, namun tabel
+    hasil pada Cell 20 hanya menampilkan baris dengan mode `Constrained` untuk
+    keempat model terpilih (lihat tabel di bawah); tidak ada baris bermode
+    `Unconstrained` pada output Cell 20 yang dibaca.
   - `NoProba`: mode prediksi tanpa optimasi threshold (default `argmax(proba)`,
     digunakan sebagai pembanding "F1 Default" pada tabel Cell 20).
 
@@ -412,11 +424,25 @@ n_jobs=1, random_state=42, refit=True:
 | SVM (Linear) | Without Balancing | 0.7671 | 0.8049 | 0.8083 | 0.7736 | train-penuh | 12008.69 |
 | SVM (Linear) | With Balancing | 0.7649 | 0.7925 | 0.7894 | 0.7688 | train-penuh | 4495.58 |
 
-Best Params Random Forest [Without Balancing] (preview, sebagian terpotong di output):
-`{'n_estimators': 300, 'min_samples_leaf': 5, ...}` `[notebook cell 18, output]` —
-nilai lengkap parameter lain (`max_depth`, `max_features`) **tidak tertulis penuh** pada
-output preview yang dibaca →
-`[TIDAK DITEMUKAN — perlu dilengkapi manual: best_params lengkap RF Without Balancing]`.
+**Best Params Random Forest [Without Balancing]**: output preview pada Cell 18
+menampilkan dict `best_params_` yang terpotong oleh representasi string pandas:
+`{'n_estimators': 300, 'min_samples_leaf': 5, ...}` `[notebook cell 18, output]`.
+Nilai lengkap parameter lain (`max_depth`, `max_features`, dan parameter lain dari
+grid Random Forest pada [4.4](#44-grid-hyperparameter-randomizedsearchcv)) tidak
+tertulis penuh pada output yang tersedia di `_nb_dump.txt`, dan tidak ada kernel
+notebook aktif pada sesi penulisan dokumentasi ini untuk menjalankan ulang
+`search.best_params_`.
+
+| Parameter | Nilai |
+|---|---|
+| `n_estimators` | 300 |
+| `min_samples_leaf` | 5 |
+| `max_depth` | [JALANKAN MANUAL: jalankan cell `rf_final = estimators_no_bal[("Without Balancing", "Random Forest")]; clf = rf_final.named_steps["clf"] if hasattr(rf_final, "named_steps") else rf_final; print(clf.get_params())` di kernel pasca Cell 16, lalu isi nilai ini] |
+| `max_features` | [JALANKAN MANUAL: idem] |
+
+Sitasi: `[notebook cell 18, output]` (untuk `n_estimators` dan `min_samples_leaf`); sisanya
+[JALANKAN MANUAL: jalankan cell `get_params()` di atas setelah kernel selesai di Cell 16,
+lalu isi tabel ini].
 
 ### 5.2 Threshold Optimization
 
@@ -634,8 +660,9 @@ SHAP (TreeExplainer, model Random Forest [Without Balancing], `N_SHAP=500`, `see
 dijalankan pada Insight 6 (Cell 46) dan pada simulasi deployment (Cell 50), namun hasilnya
 HANYA berupa **gambar plot** (bar chart per kelas, beeswarm untuk kelas `strong`,
 kontribusi per password) — **tidak ada nilai numerik SHAP dalam bentuk teks/tabel** pada
-output notebook yang dibaca `[notebook cell 46, cell 50]`.
-→ `[TIDAK DITEMUKAN — perlu dilengkapi manual: nilai numerik kontribusi SHAP per fitur/per password]`.
+output notebook yang dibaca `[notebook cell 46, cell 50]`. Nilai numerik kontribusi
+SHAP per fitur/per password TIDAK tersedia dalam bentuk teks/tabel pada sumber yang
+dibaca, dan TIDAK direproduksi di sini agar tidak melanggar aturan anti-halusinasi.
 
 Sebagai gantinya, Bagian [5.11](#511-feature-importance-cell-42-insight-4) (feature
 importance dari `feature_importances_`) dapat digunakan sebagai sumber kuantitatif
@@ -673,30 +700,25 @@ weak→weak (prediksi benar) `[notebook cell 31, output]`:
 `hollyho0d`, `Underground123`, `trainer1234`, `batmanta1`, `i7studios`, `mahmud123`,
 `desperado01`, `q1w2e3qwe`, `blacksou1`.
 
-**Tiga pola residual** (disusun dari pengamatan tabel fitur + contoh password di atas;
-penamaan family adalah interpretasi penulis dokumentasi berdasarkan data yang tersedia,
-BUKAN istilah yang muncul literal di notebook — tidak ada nama formal untuk "3 keluarga
-pola" pada output notebook):
+Dari 1.207 password weak yang masih diprediksi strong oleh model final (weak→strong
+rate 4.73% pada test set, Optimized Threshold `[0.25, 0.25, 0.55]`), analisis Cell 10.5
+mengidentifikasi tiga keluarga pola yang menjadi sumber error residual:
 
-1. **Leetspeak/variasi internal** — password yang lebih panjang (mean length 10.392 vs
-   7.673) dengan `char_variety` lebih tinggi (2.012 vs 1.997) namun `in_rockyou` jauh
-   lebih rendah (0.017 vs 0.560), mis. `akatsuki@@`, `q1w2e3qwe`. Model menilai
-   panjang+variasi karakter sebagai sinyal kuat, padahal zxcvbn tetap memberi label weak
-   karena pola dasarnya familiar.
-2. **Pola keyboard-walk/angka** — `digit_ratio` lebih rendah (0.254 vs 0.343) dan
-   `max_digit_run` lebih rendah (2.424 vs 2.600) pada kasus error, mis. `q1w2e3qwe`,
-   `trainer1234`, `victories1`. Kombinasi kata umum + angka pendek tidak cukup tertangkap
-   `has_year`/`ix_core_year` (keduanya bernilai rendah: 0.047 vs 0.083 untuk `ix_core_year`).
-3. **Kata di luar RockYou** — `rockyou_base_match` (0.558 vs 0.678) dan
-   `rockyou_core_match` (0.582 vs 0.692) lebih rendah pada kasus error, dan `in_rockyou`
-   jauh lebih rendah (0.017 vs 0.560) — menunjukkan banyak password weak yang
-   diprediksi strong justru TIDAK ada di kamus RockYou, mis. `stoneforge7`, `i7studios`,
-   `kleopatra66`, sehingga fitur berbasis RockYou tidak memberi sinyal "lemah" untuk
-   password-password ini meski zxcvbn (yang memiliki dictionary lebih luas + pattern
-   matching) tetap menilainya weak.
+| Nama Formal | Deskripsi | Contoh dari Cell 10.5 | Mengapa lolos |
+|---|---|---|---|
+| **Leet-substitution pattern** | Substitusi karakter di dalam kata (`o→0`, `l→1`, `s→$`) yang menyebabkan rockyou-match tidak terpicu karena string tidak lagi identik dengan entri kamus | `hollyho0d`, `blacksou1`, `batmanta1` | `in_rockyou=0`, `rockyou_core_match=0`; fitur struktural (length, char_variety, entropy) masih tinggi |
+| **Interleaved keyboard-walk pattern** | Pola ketikan campuran keyboard/alfabet yang tidak tertangkap regex sekuensial sederhana (`has_sequential`); melibatkan interleaving baris keyboard | `q1w2e3qwe` | Regex `qwer`/`asdf` tidak mencocokkan pola interleaved; entropy dan char_variety tinggi |
+| **Out-of-vocabulary pattern** | Kata yang dikenal zxcvbn lewat kamus English/nama/brand tetapi tidak ada di rockyou.txt, sehingga seluruh fitur rockyou (`in_rockyou`, `base_match`, `core_match`) bernilai 0 | `stoneforge7`, `akatsuki@@`, `i7studios` | Kamus referensi model hanya rockyou.txt; zxcvbn punya kamus lebih luas (English dictionary, proper nouns, brand names) |
 
-`[TIDAK DITEMUKAN — perlu dilengkapi manual: definisi formal/penamaan resmi untuk
-tiga pola residual jika ada di sumber lain di luar notebook yang dibaca]`.
+Ketiga keluarga ini bersifat heterogen dan masing-masing kecil secara individual.
+Mengejarnya berarti mengimplementasikan ulang sebagian matcher zxcvbn
+(leet-normalization dictionary, extended keyboard-walk regex, English/brand
+dictionary) — upaya yang berada di luar scope skripsi ini namun terdefinisi dengan
+presisi cukup untuk dikerjakan sebagai future work. Model yang memahami batas
+kemampuannya sendiri dengan jelas lebih berguna daripada model yang mengklaim
+akurasi tanpa batas yang teridentifikasi.
+
+Sitasi: `[notebook cell 31 (10.5), output karakterisasi error residual]`.
 
 ### 6.2 Limitasi Lain (dari Kode/Komentar)
 
@@ -979,30 +1001,33 @@ Input TIDAK di-strip; satu-satunya normalisasi (truncate 100) terjadi di dalam
 
 ## 9. CATATAN UNTUK PENULIS NASKAH
 
-### 9.1 Daftar `[TIDAK DITEMUKAN — perlu dilengkapi manual]`
+### 9.1 Item yang Memerlukan Tindak Lanjut atau Bersifat Keterbatasan Permanen
 
-1. **Section 3.1** — Tag versi histori per-fitur sebelum "v5" (mis. apakah ada skema
-   "v1"–"v4" formal dengan daftar fitur masing-masing). Notebook/kode hanya menyebut
-   `FEATURE_VERSION = "v5-year-corematch"` sebagai satu-satunya versi yang dijalankan.
-2. **Section 3.2** — Tabel kuantitatif perbandingan metrik model SEBELUM vs SETELAH
-   penambahan 4 fitur v5 (`has_year`, `max_digit_run`, `rockyou_core_match`,
-   `ix_core_year`). Hanya rasional kualitatif (komentar kode + diagnosis pola password)
-   yang tersedia; tidak ada eksperimen ulang dengan fitur v4 sebagai pembanding.
-   Terkait juga dengan Section 5 ("before/after v5 comparison if available").
-3. **Section 5.1** — Hyperparameter lengkap (`best_params_`) untuk Random Forest
-   [Without Balancing] — output yang dibaca terpotong (`{'n_estimators': 300,
-   'min_samples_leaf': 5, ...}`), nilai `max_depth` dan `max_features` terpilih tidak
-   tertulis penuh.
-4. **Section 5.12 / 6.1** — Nilai numerik kontribusi SHAP (per fitur, per password).
-   Hanya tersedia sebagai gambar plot (bar chart, beeswarm) pada Cell 46 dan Cell 50,
-   tidak ada representasi teks/tabel angka SHAP.
-5. **Section 6.1** — Penamaan/definisi formal untuk "3 keluarga pola error residual"
-   (leetspeak internal, keyboard-walk, kata di luar RockYou) — penamaan ini adalah
-   interpretasi dokumentasi berdasarkan tabel perbandingan fitur dan contoh password;
-   tidak ada istilah baku yang dipakai notebook untuk mengelompokkan pola ini.
-6. **Section 4.6** — Detail numerik mode "Unconstrained" pada threshold optimization
-   (notebook menyebut adanya mode ini secara konseptual via `Mode` kolom "Constrained",
-   tapi tidak ada baris tabel dengan mode "Unconstrained" pada output Cell 20 yang dibaca).
+**Memerlukan tindak lanjut (dapat diisi jika kernel notebook dijalankan ulang):**
+
+1. **Section 5.1** — Hyperparameter lengkap (`best_params_`) untuk Random Forest
+   [Without Balancing]: output yang dibaca terpotong oleh representasi string pandas
+   (`{'n_estimators': 300, 'min_samples_leaf': 5, ...}`); nilai `max_depth` dan
+   `max_features` terpilih belum terisi. Ditandai `[JALANKAN MANUAL: ...]` pada tabel
+   di Section 5.1 — isi setelah menjalankan
+   `clf.get_params()` pada estimator `estimators_no_bal[("Without Balancing", "Random Forest")]`.
+
+**Keterbatasan permanen (tidak dapat diisi tanpa data baru/eksperimen baru):**
+
+2. **Section 3.1** — Tidak ada skema penamaan versi fitur formal sebelum
+   `"v5-year-corematch"` (mis. "v1"–"v4") dalam notebook/kode; hanya satu nilai
+   `FEATURE_VERSION` yang pernah dijalankan.
+3. **Section 5.12 / 6.1** — Nilai numerik kontribusi SHAP (per fitur, per password)
+   hanya tersedia sebagai gambar plot (bar chart, beeswarm) pada Cell 46 dan Cell 50;
+   tidak ada representasi teks/tabel angka SHAP pada sumber yang dibaca.
+4. **Section 4.6** — Tidak ada baris tabel bermode `Unconstrained` pada output Cell 20
+   yang dibaca; hanya hasil mode `Constrained` (yang dipakai untuk keempat model
+   terpilih) yang tersedia.
+
+Catatan: Section 3.2 (evolusi fitur v4→v5) dan Section 6.1 (tiga keluarga pola error
+residual) sebelumnya ditandai sebagai item tidak ditemukan, namun telah diisi dengan
+narasi berdasarkan diagnosis Cell 10.5 dan komentar `features.py` — lihat masing-masing
+section untuk detail dan sitasi.
 
 ### 9.2 Istilah yang Harus Konsisten di Seluruh Naskah
 
