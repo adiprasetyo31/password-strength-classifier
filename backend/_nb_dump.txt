@@ -1,0 +1,3990 @@
+===== CELL 0 (markdown) =====
+--- SOURCE ---
+# Pipeline Klasifikasi Kekuatan Password
+
+Pipeline lengkap dari raw data (`data.csv`) hingga model tersimpan.
+
+===== CELL 1 (code) =====
+--- SOURCE ---
+# [CELL 2]
+# ============================================================
+# 1. IMPORT LIBRARY
+# ============================================================
+import pandas as pd
+import numpy as np
+import time
+import os
+import re
+import string
+import json
+import hashlib
+import warnings
+warnings.filterwarnings('ignore')
+
+from sklearn.model_selection import (train_test_split, RandomizedSearchCV,
+                                     StratifiedShuffleSplit)
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import (classification_report, confusion_matrix,
+                             accuracy_score, f1_score, recall_score)
+from sklearn.pipeline import Pipeline
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.svm import LinearSVC
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
+
+from xgboost import XGBClassifier
+from imblearn.pipeline import Pipeline as ImbPipeline
+from imblearn.under_sampling import RandomUnderSampler
+
+import seaborn as sns
+import matplotlib.pyplot as plt
+import joblib
+
+# AUDIT FIX: shap diimpor di awal agar Run All gagal cepat (fail-fast)
+# jika environment tidak lengkap, bukan gagal setelah training berjam-jam.
+import shap
+
+from zxcvbn import zxcvbn as _zxcvbn
+
+RANDOM_STATE = 42
+CLASS_NAMES  = ['weak', 'medium', 'strong']
+LABEL_MAP    = {0: 'weak', 1: 'medium', 2: 'strong'}
+
+# Spesifikasi keamanan: batas maksimum rasio kesalahan kritis
+# weak->strong (password lemah diprediksi KUAT — user merasa aman
+# padahal tidak). Spesifikasi: maksimal 1 dari 20 password weak
+# (5%) boleh salah dinaikkan ke strong. Kesalahan weak->medium
+# tidak dibatasi karena hanya bergeser satu tingkat (konservatif).
+# Dipakai di threshold optimization (sec. 9), diverifikasi pada test
+# (sec. 10.1), dan diuji sensitivitasnya (sec. 10.6).
+MAX_WEAK_TO_STRONG = 0.05
+
+print("Libraries loaded.")
+
+--- OUTPUT (stream) ---
+Libraries loaded.
+
+
+===== CELL 2 (markdown) =====
+--- SOURCE ---
+## 2. Load Dataset
+
+===== CELL 3 (code) =====
+--- SOURCE ---
+df_raw = pd.read_csv("dataset/data.csv", on_bad_lines='skip')
+assert {'password', 'strength'}.issubset(df_raw.columns), "Kolom 'password'/'strength' tidak ditemukan"
+
+print(f"Dataset loaded  : {len(df_raw):,} baris, {df_raw.shape[1]} kolom")
+print(f"Kolom           : {df_raw.columns.tolist()}")
+print(f"Distribusi label: {df_raw['strength'].value_counts().sort_index().to_dict()}")
+print()
+df_raw.head()
+--- OUTPUT (stream) ---
+Dataset loaded  : 669,640 baris, 2 kolom
+Kolom           : ['password', 'strength']
+Distribusi label: {0: 89702, 1: 496801, 2: 83137}
+
+
+--- OUTPUT (execute_result) ---
+      password  strength
+0     kzde5577         1
+1     kino3434         1
+2    visi7k1yr         1
+3     megzy123         1
+4  lamborghin1         1
+
+===== CELL 4 (markdown) =====
+--- SOURCE ---
+## 3. Eksplorasi Data Sederhana
+
+===== CELL 5 (code) =====
+--- SOURCE ---
+print("=== Info Dataset ===")
+print(f"Shape          : {df_raw.shape}")
+print(f"Missing values : {df_raw.isnull().sum().to_dict()}")
+print(f"Duplikat password (raw)         : {df_raw.duplicated(subset=['password']).sum():,}")
+print(f"Duplikat password (setelah strip): {df_raw['password'].astype(str).str.strip().duplicated().sum():,}")
+
+# Figure 1: Distribusi kelas
+fig1, ax1 = plt.subplots(figsize=(6, 4))
+counts = df_raw['strength'].value_counts().sort_index()
+label_names = [LABEL_MAP.get(i, str(i)) for i in counts.index]
+ax1.bar(label_names, counts.values, color=['#FF7043','#FFA726','#42A5F5'])
+ax1.set_title('Distribusi Kelas (Raw — label asli data.csv)')
+ax1.set_ylabel('Jumlah password')
+for i, v in enumerate(counts.values):
+    ax1.text(i, v + 1000, f'{v:,}', ha='center')
+plt.tight_layout()
+plt.show()
+
+# Figure 2: Distribusi panjang password per kelas
+df_raw['pwd_len'] = df_raw['password'].astype(str).str.len()
+fig2, ax2 = plt.subplots(figsize=(6, 4))
+for k, v in LABEL_MAP.items():
+    subset = df_raw[df_raw['strength'] == k]['pwd_len']
+    ax2.hist(subset, bins=range(1, 26), alpha=0.6, label=v)
+ax2.set_title('Distribusi Panjang Password per Kelas (Raw)')
+ax2.set_xlabel('Panjang password')
+ax2.legend()
+ax2.set_xlim(0, 25)
+ax2.set_xticks(range(0, 26, 2))
+plt.tight_layout()
+plt.show()
+
+# Statistik panjang per kelas
+print("\nStatistik panjang password per kelas (label asli):")
+print(f"{'Kelas':<10} {'Min':>6} {'Max':>6} {'Mean':>8}")
+print("-" * 32)
+for k, v in LABEL_MAP.items():
+    subset = df_raw[df_raw['strength'] == k]['pwd_len']
+    if len(subset):
+        print(f"{v:<10} {subset.min():>6} {subset.max():>6} {subset.mean():>8.2f}")
+
+# Sampel password
+print("\nSampel password per kelas (label asli):")
+for k, v in LABEL_MAP.items():
+    samples = df_raw[df_raw['strength'] == k]['password'].dropna().astype(str).sample(
+        min(3, len(df_raw[df_raw['strength'] == k])), random_state=RANDOM_STATE
+    ).tolist()
+    print(f"  {v}: {samples}")
+
+df_raw.drop(columns=['pwd_len'], inplace=True, errors='ignore')
+
+--- OUTPUT (stream) ---
+=== Info Dataset ===
+Shape          : (669640, 2)
+Missing values : {'password': 1, 'strength': 0}
+Duplikat password (raw)         : 0
+Duplikat password (setelah strip): 41
+
+--- OUTPUT (display_data) ---
+<Figure size 600x400 with 1 Axes>
+--- OUTPUT (display_data) ---
+<Figure size 600x400 with 1 Axes>
+--- OUTPUT (stream) ---
+
+Statistik panjang password per kelas (label asli):
+Kelas         Min    Max     Mean
+--------------------------------
+weak            1      7     6.55
+medium          8     13     9.62
+strong         14    220    15.93
+
+Sampel password per kelas (label asli):
+  weak: ['73ptilp', 'kalem55', 'aca007']
+  medium: ['martha1968', 'pablo%varela', 'Y79917042']
+  strong: ['uXOKEODkzMQXMu8R', 'JecYHuhiqAz442', 'wertyuiop@1234']
+
+
+===== CELL 6 (code) =====
+--- SOURCE ---
+# ============================================================
+# DIAGNOSTIK WHITESPACE: sinyal asli atau artefak parsing?
+# ============================================================
+# Konteks metodologis (hasil diskusi pembimbing):
+# Setiap karakter dalam password adalah sinyal keamanan yang valid,
+# termasuk spasi di awal/akhir — " secret " != "secret".
+# Karena itu pipeline ini TIDAK melakukan strip/normalisasi whitespace
+# di tahap mana pun (dedup, fitur, label, inferensi).
+#
+# Diagnostik di bawah menguji secara empiris apakah baris ber-whitespace
+# di data.csv merupakan password asli atau artefak parsing CSV:
+# jika mayoritas versi stripped-nya JUGA ada sebagai baris lain,
+# itu indikasi kuat duplikasi korup (artefak), bukan pilihan user.
+# Hasil diagnostik menentukan flag DROP_WHITESPACE_ARTIFACTS
+# di tahap preprocessing (sec. 4).
+
+pw_all = df_raw['password'].astype(str)
+has_leading_trailing_space = pw_all.ne(pw_all.str.strip())
+
+print(f"Password dengan spasi di awal/akhir: {has_leading_trailing_space.sum():,}")
+print(f"Persentase: {has_leading_trailing_space.mean()*100:.4f}%")
+
+samples = df_raw.loc[has_leading_trailing_space, 'password'].head(10).tolist()
+print("\nContoh:")
+for s in samples:
+    print(repr(s))
+
+# --- Uji overlap: versi stripped ada sebagai baris lain? ---
+if has_leading_trailing_space.sum() > 0:
+    stripped_versions = pw_all[has_leading_trailing_space].str.strip()
+    clean_set = set(pw_all[~has_leading_trailing_space])
+    overlap_mask = stripped_versions.isin(clean_set)
+    overlap_rate = overlap_mask.mean()
+
+    print(f"\nWhitespace-padded yang versi strip-nya juga ada di data: "
+          f"{overlap_mask.sum():,} ({overlap_rate:.1%})")
+
+    if overlap_rate > 0.5:
+        print("INDIKASI: mayoritas adalah ARTEFAK parsing (duplikasi korup).")
+        print("Rekomendasi: set DROP_WHITESPACE_ARTIFACTS = True di sec. 4")
+        print("(diskusikan dengan pembimbing terlebih dahulu).")
+    else:
+        print("INDIKASI: mayoritas BUKAN duplikat baris bersih — "
+              "diperlakukan sebagai password valid.")
+        print("Rekomendasi: DROP_WHITESPACE_ARTIFACTS = False (default).")
+else:
+    print("\nTidak ada password ber-whitespace; diagnostik tidak relevan.")
+
+--- OUTPUT (stream) ---
+Password dengan spasi di awal/akhir: 92
+Persentase: 0.0137%
+
+Contoh:
+'hacking89 '
+'caert '
+'9\x16Ó/Ò·\x1e'
+'\x05\x1b\x1c'
+'umarhall215 '
+'mk123456 '
+'layd e '
+'amr10202010 '
+'bere2000 '
+'M412!0$417t0$0 '
+
+Whitespace-padded yang versi strip-nya juga ada di data: 41 (44.6%)
+INDIKASI: mayoritas BUKAN duplikat baris bersih — diperlakukan sebagai password valid.
+Rekomendasi: DROP_WHITESPACE_ARTIFACTS = False (default).
+
+
+===== CELL 7 (markdown) =====
+--- SOURCE ---
+## 4. Preprocessing Data
+
+===== CELL 8 (code) =====
+--- SOURCE ---
+# ============================================================
+# 4. PREPROCESSING
+# ============================================================
+# PRINSIP KONSISTENSI REPRESENTASI (audit fix C1/M2):
+# Seluruh pipeline — dedup, fitur, label, inferensi — beroperasi pada
+# string password MENTAH (tanpa strip). " secret " dan "secret" adalah
+# dua password berbeda dengan vektor fitur berbeda, sehingga tidak ada
+# pasangan kembar (twin) yang bisa bocor antar train/test.
+# ============================================================
+
+# Keputusan dari diagnostik whitespace (sec. 3) + diskusi pembimbing:
+# - False (default): semua baris ber-whitespace dipertahankan sebagai
+#   password valid (posisi: setiap karakter adalah sinyal).
+# - True: baris ber-whitespace yang versi stripped-nya juga ada sebagai
+#   baris lain dibuang sebagai artefak parsing CSV (duplikasi korup).
+DROP_WHITESPACE_ARTIFACTS = False
+
+df = df_raw.copy()
+
+# 4a. Hapus baris dengan password null / non-string
+before = len(df)
+df = df[df['password'].notna()]
+df = df[df['password'].apply(lambda x: isinstance(x, str))]
+print(f"Hapus null/non-string  : {before - len(df):,} baris dihapus")
+
+# 4b. Hapus password kosong (panjang 0, TANPA strip — "   " adalah
+#     password valid sepanjang 3 karakter)
+before = len(df)
+df = df[df['password'].str.len() > 0]
+print(f"Hapus password kosong  : {before - len(df):,} baris dihapus")
+
+# 4c. (Opsional) Buang artefak whitespace — lihat flag di atas
+if DROP_WHITESPACE_ARTIFACTS:
+    before = len(df)
+    pw = df['password']
+    ws_mask = pw.ne(pw.str.strip())
+    clean_set = set(pw[~ws_mask])
+    artifact_mask = ws_mask & pw.str.strip().isin(clean_set)
+    df = df[~artifact_mask]
+    print(f"Hapus artefak whitespace: {before - len(df):,} baris dihapus "
+          f"(whitespace-padded yang duplikat baris bersih)")
+else:
+    print("Artefak whitespace     : dipertahankan (DROP_WHITESPACE_ARTIFACTS=False)")
+
+# 4d. Hapus duplikat password (pada string MENTAH — konsisten dengan
+#     prinsip bahwa " secret " != "secret")
+before = len(df)
+df = df.drop_duplicates(subset=['password'])
+print(f"Hapus duplikat         : {before - len(df):,} baris dihapus")
+
+# 4e. Pastikan label valid (0, 1, 2)
+before = len(df)
+df = df[df['strength'].isin([0, 1, 2])]
+print(f"Hapus label tidak valid: {before - len(df):,} baris dihapus")
+
+print(f"\nData bersih: {len(df):,} baris")
+print(f"Distribusi label: {df['strength'].value_counts().sort_index().to_dict()}")
+
+--- OUTPUT (stream) ---
+Hapus null/non-string  : 1 baris dihapus
+Hapus password kosong  : 0 baris dihapus
+Artefak whitespace     : dipertahankan (DROP_WHITESPACE_ARTIFACTS=False)
+Hapus duplikat         : 0 baris dihapus
+Hapus label tidak valid: 0 baris dihapus
+
+Data bersih: 669,639 baris
+Distribusi label: {0: 89701, 1: 496801, 2: 83137}
+
+
+===== CELL 9 (markdown) =====
+--- SOURCE ---
+## 5. Ekstraksi Fitur
+
+===== CELL 10 (code) =====
+--- SOURCE ---
+# ============================================================
+# 5. EKSTRAKSI FITUR + RELABELING
+# ============================================================
+# Label asli di data.csv berbasis aturan sederhana.
+# Pada tahap ini, label diganti menggunakan zxcvbn score sebagai
+# expert labeler agar penilaian kekuatan password lebih realistis.
+#
+# Mapping label:
+#   zxcvbn score 0-1 -> weak   (0)
+#   zxcvbn score 2   -> medium (1)
+#   zxcvbn score 3-4 -> strong (2)
+#
+# Catatan metodologis:
+# - zxcvbn HANYA dipakai untuk relabeling, bukan sebagai fitur training.
+# - KONSISTENSI STRING (audit fix M2): fitur dan label dihitung dari
+#   string yang PERSIS sama (normalize_password) — tanpa strip,
+#   truncate identik 100 karakter.
+# - CACHE FINGERPRINT (audit fix C2): cache fitur hanya dipakai jika
+#   hash data, ukuran rockyou, dan versi fitur cocok; jika tidak,
+#   ekstraksi diulang otomatis. Mencegah hasil "diam-diam" berasal
+#   dari data/kode lama.
+# ============================================================
+
+CACHE_PATH      = "dataset/data_features_rockyou.csv"
+CACHE_META_PATH = CACHE_PATH + ".meta.json"
+
+# Naikkan versi ini SETIAP KALI extract_features / mapping label /
+# normalize_password berubah, agar cache lama otomatis tidak terpakai.
+FEATURE_VERSION = "v5-year-corematch"
+
+
+# ============================================================
+# Daftar rockyou — hanya referensi, bukan data training.
+# Source: rockyou.txt (dataset kebocoran password nyata).
+#
+# Keputusan metodologis: lookup rockyou dilakukan pada password
+# mentah (lower-case, TANPA strip). Konsekuensi dari prinsip
+# "setiap karakter adalah sinyal": " secret " adalah password berbeda
+# dari "secret", sehingga statusnya di daftar kebocoran juga berbeda.
+# (Entri rockyou.txt sendiri di-strip saat load karena newline/
+# whitespace di file teks adalah artefak format file, bukan bagian
+# dari password yang bocor.)
+# ============================================================
+
+_rockyou_path = "dataset/rockyou.txt"
+
+if os.path.exists(_rockyou_path):
+    with open(_rockyou_path, encoding="latin-1", errors="ignore") as _f:
+        ROCKYOU = {line.strip().lower() for line in _f if line.strip()}
+    print(f"ROCKYOU dimuat: {len(ROCKYOU):,} kata unik")
+else:
+    ROCKYOU = set()
+    print(
+        "WARNING: dataset/rockyou.txt tidak ditemukan. "
+        "Fitur in_rockyou dan rockyou_base_match akan bernilai 0."
+    )
+
+
+def normalize_password(password) -> str:
+    """
+    SATU-SATUNYA normalisasi yang diizinkan di seluruh pipeline:
+    cast ke str + truncate 100 karakter. TANPA strip.
+
+    Dipakai oleh ekstraksi fitur, pelabelan zxcvbn, dan inferensi
+    (predict_password), sehingga ketiganya selalu melihat string
+    yang identik.
+    """
+    if password is None:
+        return ""
+    return str(password)[:100]
+
+
+def extract_features(password: str) -> dict:
+    """
+    Ekstrak fitur kandidat dari satu password string.
+
+    Fitur yang diekstrak meliputi:
+    - fitur struktural dasar (termasuk space_count — spasi adalah
+      karakter valid dan sinyal keamanan),
+    - fitur pola umum,
+    - fitur tanggal/tahun (v5 — hasil diagnostik error weak->strong),
+    - fitur rockyou (exact, base, dan core match),
+    - fitur interaksi.
+
+    Catatan:
+    - Input TIDAK di-strip. Spasi di awal/akhir adalah bagian password.
+    - Fitur zxcvbn tidak dimasukkan ke dalam training.
+    """
+
+    pw = normalize_password(password)
+    n_real = len(pw)
+    n = max(n_real, 1)  # pengaman pembagian; password kosong sudah
+                        # dihapus di preprocessing
+
+    pw_lower = pw.lower()
+
+    # --------------------------------------------------------
+    # Fitur struktural dasar
+    # --------------------------------------------------------
+    upper  = sum(c.isupper() for c in pw)
+    lower  = sum(c.islower() for c in pw)
+    digit  = sum(c.isdigit() for c in pw)
+    symbol = sum(c in string.punctuation for c in pw)
+    space  = pw.count(" ")  # spasi: bukan upper/lower/digit/punctuation,
+                            # dihitung eksplisit sebagai sinyal tersendiri
+
+    unique_chars = len(set(pw))
+
+    prob_e = [float(pw.count(c)) / n for c in dict.fromkeys(pw)]
+    entropy = -sum(p * np.log2(p) for p in prob_e) if prob_e else 0.0
+
+    feat = {
+        "length": n_real,
+        "upper": upper,
+        "lower": lower,
+        "digit": digit,
+        "symbol": symbol,
+        "space_count": space,
+        "entropy": entropy,
+        "unique_chars": unique_chars,
+        "unique_ratio": unique_chars / n,
+        "digit_ratio": digit / n,
+        "symbol_ratio": symbol / n,
+        "upper_ratio": upper / n,
+
+        "common_pattern": int(any(p in pw_lower for p in [
+            "123", "password", "qwerty", "abc", "admin",
+            "111", "iloveyou", "welcome", "monkey", "dragon"
+        ])),
+
+        "has_sequential": int(bool(re.search(
+            r"(0123|1234|2345|3456|4567|5678|6789|abcd|bcde|cdef|qwer|asdf)",
+            pw_lower
+        ))),
+
+        "has_repeated": int(bool(re.search(r"(.)\1{2,}", pw))),
+        "char_variety": sum([upper > 0, lower > 0, digit > 0, symbol > 0])
+    }
+
+    # --------------------------------------------------------
+    # Fitur pola tanggal/tahun (v5)
+    # Hasil diagnostik error weak->strong: pola dominan adalah
+    # kata/nama + tahun (mauricio1973, western1985, 1988ponce)
+    # dan tanggal penuh / string dominan-digit (22031976g).
+    # zxcvbn menghukum pola ini lewat date matcher; fitur struktural
+    # lama buta terhadapnya.
+    # --------------------------------------------------------
+    feat["has_year"] = int(bool(re.search(r"(19[0-9]{2}|20[0-2][0-9])", pw)))
+
+    _druns = re.findall(r"\d+", pw)
+    feat["max_digit_run"] = max((len(r) for r in _druns), default=0)
+
+    # --------------------------------------------------------
+    # Fitur rockyou (lookup pada string mentah lower-case, tanpa strip)
+    # --------------------------------------------------------
+    feat["in_rockyou"] = int(pw_lower in ROCKYOU)
+
+    # Buang digit/simbol/spasi di akhir untuk base match.
+    # Contoh: mandiri88 -> mandiri ; admin123! -> admin
+    base = re.sub(r"[\d\W]+$", "", pw_lower)
+    feat["rockyou_base_match"] = int(len(base) >= 3 and base in ROCKYOU)
+
+    # Core match (v5, agresif): buang digit/simbol/underscore di AWAL
+    # dan akhir — base match buta terhadap digit di depan (1988ponce,
+    # 008gustavo). base & core dipertahankan keduanya: berkorelasi
+    # tinggi tetapi masing-masing punya cakupan eksklusif (lihat 5.1).
+    core = re.sub(r"^[\d\W_]+|[\d\W_]+$", "", pw_lower)
+    feat["rockyou_core_match"] = int(len(core) >= 3 and core in ROCKYOU)
+
+    # --------------------------------------------------------
+    # Fitur interaksi
+    # --------------------------------------------------------
+    feat["ix_length_entropy"]      = feat["length"] * feat["entropy"]
+    feat["ix_length_unique_ratio"] = feat["length"] * feat["unique_ratio"]
+    feat["ix_entropy_unique"]      = feat["entropy"] * feat["unique_chars"]
+
+    # Interaksi tajam (v5): kata-bocor + tahun = pola word+year klasik
+    # yang menjadi sumber utama error kritis weak->strong sebelum v5.
+    feat["ix_core_year"] = feat["rockyou_core_match"] * feat["has_year"]
+
+    return feat
+
+
+def zxcvbn_label(zx_score: int) -> int:
+    if zx_score <= 1:
+        return 0  # weak
+    elif zx_score == 2:
+        return 1  # medium
+    else:
+        return 2  # strong
+
+
+# Counter kegagalan zxcvbn (audit fix: exception tidak boleh "diam";
+# password yang gagal dinilai akan dilabeli weak DAN dilaporkan).
+_ZX_ERROR_COUNT = {"n": 0}
+
+def get_zxcvbn_score(password: str) -> int:
+    """
+    Satu-satunya tempat _zxcvbn dipanggil dalam pipeline ini.
+    Digunakan khusus untuk relabeling, bukan sebagai fitur training.
+    Input diharapkan SUDAH dinormalisasi via normalize_password()
+    agar identik dengan string yang dipakai extract_features.
+    """
+    try:
+        return _zxcvbn(password)["score"]
+    except Exception:
+        _ZX_ERROR_COUNT["n"] += 1
+        return 0
+
+
+# ============================================================
+# Fingerprint cache (audit fix C2)
+# ============================================================
+
+def _cache_fingerprint(df_in, rockyou_size, feature_version):
+    data_hash = hashlib.md5(
+        pd.util.hash_pandas_object(
+            df_in["password"].astype(str), index=False
+        ).values.tobytes()
+    ).hexdigest()
+    return {
+        "data_hash": data_hash,
+        "n_rows": int(len(df_in)),
+        "rockyou_size": int(rockyou_size),
+        "feature_version": feature_version,
+    }
+
+
+_fp = _cache_fingerprint(df, len(ROCKYOU), FEATURE_VERSION)
+
+_use_cache = False
+if os.path.exists(CACHE_PATH) and os.path.exists(CACHE_META_PATH):
+    try:
+        with open(CACHE_META_PATH) as _mf:
+            _use_cache = (json.load(_mf) == _fp)
+    except Exception:
+        _use_cache = False
+    if not _use_cache:
+        print("Cache STALE (data/fitur/rockyou berubah) — ekstraksi ulang dari awal.")
+elif os.path.exists(CACHE_PATH):
+    print("Cache tanpa metadata fingerprint — dianggap stale, ekstraksi ulang.")
+
+
+# ============================================================
+# Load cache / ekstraksi fitur dari awal
+# ============================================================
+
+if _use_cache:
+    print(f"Cache valid: {CACHE_PATH} — memuat fitur dari cache...")
+    df_feat = pd.read_csv(CACHE_PATH)
+    print(f"Fitur dimuat: {df_feat.shape}")
+else:
+    print(f"Memulai ekstraksi fitur + relabeling dari {len(df):,} password...")
+    print("Proses ini dapat memerlukan waktu beberapa menit tergantung ukuran dataset.")
+
+    rows = []
+    total = len(df)
+    report_every = max(1, total // 20)
+
+    for i, (_, row) in enumerate(df.iterrows()):
+        # KONSISTENSI: fitur dan label dari string yang PERSIS sama.
+        pw_clean = normalize_password(row["password"])
+
+        feat = extract_features(pw_clean)
+        zx_score = get_zxcvbn_score(pw_clean)
+
+        feat["password"] = row["password"]
+        feat["strength"] = zxcvbn_label(zx_score)
+
+        rows.append(feat)
+
+        if (i + 1) % report_every == 0:
+            print(f"  {i + 1:,}/{total:,} ({(i + 1) / total * 100:.0f}%)")
+
+    if _ZX_ERROR_COUNT["n"] > 0:
+        print(f"WARNING: zxcvbn gagal pada {_ZX_ERROR_COUNT['n']:,} password "
+              f"(dilabeli weak secara default). Periksa jika jumlahnya besar.")
+    else:
+        print("zxcvbn: 0 kegagalan selama relabeling.")
+
+    df_feat = pd.DataFrame(rows)
+    df_feat.to_csv(CACHE_PATH, index=False)
+    with open(CACHE_META_PATH, "w") as _mf:
+        json.dump(_fp, _mf)
+
+    print(f"Fitur + label zxcvbn tersimpan ke: {CACHE_PATH}")
+    print(f"Fingerprint cache tersimpan ke   : {CACHE_META_PATH}")
+
+
+# ============================================================
+# Seleksi fitur akhir
+# ============================================================
+# password  -> hanya identitas data, bukan fitur
+# strength  -> label target
+# zx_*      -> dikecualikan agar model tidak bergantung pada fitur zxcvbn
+# ============================================================
+
+FEATURE_COLS = [
+    c for c in df_feat.columns
+    if c not in ["password", "strength"]
+    and not c.startswith("zx_")
+]
+
+X = df_feat[FEATURE_COLS]
+y = df_feat["strength"].values
+
+
+# ============================================================
+# Ringkasan fitur
+# ============================================================
+
+INTERACT_FEATURES = [c for c in FEATURE_COLS if c.startswith("ix_")]
+ORIG_FEATURES     = [c for c in FEATURE_COLS if c not in INTERACT_FEATURES]
+
+print(
+    f"Fitur: {len(ORIG_FEATURES)} original + "
+    f"{len(INTERACT_FEATURES)} interaksi = "
+    f"{len(FEATURE_COLS)} total"
+)
+
+print("Fitur zx_* dikecualikan: output zxcvbn tidak dipakai sebagai fitur, "
+      "sehingga inferensi tidak bergantung pada zxcvbn.")
+
+print(f"Dataset shape: X={X.shape}, y={y.shape}")
+
+print(
+    "Distribusi label setelah relabeling zxcvbn:",
+    pd.Series(y).value_counts().sort_index().to_dict()
+)
+
+print("Catatan: label asli data.csv berbeda karena berbasis aturan sederhana.")
+
+
+# ============================================================
+# Visualisasi distribusi label setelah relabeling
+# ============================================================
+
+fig_rel, ax_rel = plt.subplots(figsize=(6, 4))
+
+counts_rel = pd.Series(y).value_counts().sort_index()
+label_names_rel = [LABEL_MAP.get(i, str(i)) for i in counts_rel.index]
+
+ax_rel.bar(
+    label_names_rel,
+    counts_rel.values,
+    color=["#FF7043", "#FFA726", "#42A5F5"]
+)
+
+ax_rel.set_title("Distribusi Kelas Setelah Relabeling zxcvbn")
+ax_rel.set_ylabel("Jumlah password")
+
+for i, v in enumerate(counts_rel.values):
+    ax_rel.text(i, v + 2000, f"{v:,}", ha="center")
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# Distribusi panjang password per kelas (setelah relabeling)
+# ============================================================
+_pwd_len_feat = df_feat['password'].astype(str).str.len()
+fig_len, ax_len = plt.subplots(figsize=(6, 4))
+for k, v in LABEL_MAP.items():
+    subset = _pwd_len_feat[df_feat['strength'] == k]
+    ax_len.hist(subset, bins=range(1, 26), alpha=0.6, label=v)
+ax_len.set_title('Distribusi Panjang Password per Kelas (Setelah Relabeling)')
+ax_len.set_xlabel('Panjang password')
+ax_len.set_xlim(0, 25)
+ax_len.set_xticks(range(0, 26, 2))
+ax_len.legend()
+plt.tight_layout()
+plt.show()
+
+
+print(
+    "Seleksi fitur selesai: zxcvbn dipakai hanya sebagai pelabel (expert labeler), "
+    "bukan sebagai fitur. Model mengaproksimasi penilaian zxcvbn menggunakan fitur "
+    "struktural, rockyou, dan interaksi, sehingga inferensi tidak memerlukan zxcvbn."
+)
+
+--- OUTPUT (stream) ---
+ROCKYOU dimuat: 13,830,329 kata unik
+Memulai ekstraksi fitur + relabeling dari 669,639 password...
+Proses ini dapat memerlukan waktu beberapa menit tergantung ukuran dataset.
+  33,481/669,639 (5%)
+  66,962/669,639 (10%)
+  100,443/669,639 (15%)
+  133,924/669,639 (20%)
+  167,405/669,639 (25%)
+  200,886/669,639 (30%)
+  234,367/669,639 (35%)
+  267,848/669,639 (40%)
+  301,329/669,639 (45%)
+  334,810/669,639 (50%)
+  368,291/669,639 (55%)
+  401,772/669,639 (60%)
+  435,253/669,639 (65%)
+  468,734/669,639 (70%)
+  502,215/669,639 (75%)
+  535,696/669,639 (80%)
+  569,177/669,639 (85%)
+  602,658/669,639 (90%)
+  636,139/669,639 (95%)
+  669,620/669,639 (100%)
+zxcvbn: 0 kegagalan selama relabeling.
+Fitur + label zxcvbn tersimpan ke: dataset/data_features_rockyou.csv
+Fingerprint cache tersimpan ke   : dataset/data_features_rockyou.csv.meta.json
+Fitur: 21 original + 4 interaksi = 25 total
+Fitur zx_* dikecualikan: output zxcvbn tidak dipakai sebagai fitur, sehingga inferensi tidak bergantung pada zxcvbn.
+Dataset shape: X=(669639, 25), y=(669639,)
+Distribusi label setelah relabeling zxcvbn: {0: 127674, 1: 189603, 2: 352362}
+Catatan: label asli data.csv berbeda karena berbasis aturan sederhana.
+
+--- OUTPUT (display_data) ---
+<Figure size 600x400 with 1 Axes>
+--- OUTPUT (display_data) ---
+<Figure size 600x400 with 1 Axes>
+--- OUTPUT (stream) ---
+Seleksi fitur selesai: zxcvbn dipakai hanya sebagai pelabel (expert labeler), bukan sebagai fitur. Model mengaproksimasi penilaian zxcvbn menggunakan fitur struktural, rockyou, dan interaksi, sehingga inferensi tidak memerlukan zxcvbn.
+
+
+===== CELL 11 (markdown) =====
+--- SOURCE ---
+### 5.1 Analisis Redundansi Fitur base_match vs core_match
+
+
+===== CELL 12 (code) =====
+--- SOURCE ---
+# ============================================================
+# 5.1 ANALISIS REDUNDANSI: rockyou_base_match vs rockyou_core_match
+# ============================================================
+# base & core berkorelasi tinggi tetapi BUKAN subset satu sama lain:
+# - base-only : kata bocor berawalan digit-sebagai-bagian-kata
+#   (4ever123 -> base "4ever" match; core "ever" tidak)
+# - core-only : digit-depan sebagai sampah (1988ponce -> core "ponce")
+# Tabel ini menjustifikasi keputusan mempertahankan keduanya.
+
+pair = df_feat[["rockyou_base_match", "rockyou_core_match"]]
+_base_only = int(((pair.iloc[:, 0] == 1) & (pair.iloc[:, 1] == 0)).sum())
+_core_only = int(((pair.iloc[:, 0] == 0) & (pair.iloc[:, 1] == 1)).sum())
+
+print("=== Redundansi base_match vs core_match ===")
+print(f"Korelasi Pearson        : {pair.corr().iloc[0, 1]:.4f}")
+print(f"base=1 & core=0 (eksklusif base): {_base_only:,} baris")
+print(f"base=0 & core=1 (eksklusif core): {_core_only:,} baris")
+print("Keduanya dipertahankan: masing-masing punya cakupan eksklusif;")
+print("untuk model tree, redundansi tidak merusak akurasi (importance")
+print("terbagi antar fitur kembar — perhatikan saat membaca Insight 4/SHAP).")
+
+--- OUTPUT (stream) ---
+=== Redundansi base_match vs core_match ===
+Korelasi Pearson        : 0.9345
+base=1 & core=0 (eksklusif base): 1,871 baris
+base=0 & core=1 (eksklusif core): 17,788 baris
+Keduanya dipertahankan: masing-masing punya cakupan eksklusif;
+untuk model tree, redundansi tidak merusak akurasi (importance
+terbagi antar fitur kembar — perhatikan saat membaca Insight 4/SHAP).
+
+
+===== CELL 13 (markdown) =====
+--- SOURCE ---
+## 6. Split Data Training dan Testing
+
+===== CELL 14 (code) =====
+--- SOURCE ---
+# Data dibagi menjadi:
+# - Train main : untuk pelatihan model dan cross-validation
+# - Validation : untuk threshold tuning dan seleksi model
+# - Test       : untuk evaluasi final
+#
+# Test set tidak digunakan selama proses training, tuning,
+# maupun seleksi model agar evaluasi akhir tetap objektif.
+# ============================================================
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=RANDOM_STATE,
+    stratify=y
+)
+
+print(f"X_train : {X_train.shape}  |  X_test : {X_test.shape}")
+print(f"Distribusi y_train : {pd.Series(y_train).value_counts().sort_index().to_dict()}")
+print(f"Distribusi y_test  : {pd.Series(y_test).value_counts().sort_index().to_dict()}")
+
+X_train_main, X_val, y_train_main, y_val = train_test_split(
+    X_train,
+    y_train,
+    test_size=0.15,
+    stratify=y_train,
+    random_state=RANDOM_STATE + 1
+)
+
+print(f"\nX_train_main : {X_train_main.shape}")
+print(f"X_val        : {X_val.shape}")
+print(f"X_test       : {X_test.shape}")
+
+print("\nProporsi akhir:")
+print(f"Train main : {len(X_train_main) / len(X):.2%}")
+print(f"Validation : {len(X_val) / len(X):.2%}")
+print(f"Test       : {len(X_test) / len(X):.2%}")
+
+print("\nBalancing dilakukan di dalam CV pipeline pada tahap training.")
+print("X_test hanya digunakan untuk evaluasi final.")
+--- OUTPUT (stream) ---
+X_train : (535711, 25)  |  X_test : (133928, 25)
+Distribusi y_train : {0: 102139, 1: 151682, 2: 281890}
+Distribusi y_test  : {0: 25535, 1: 37921, 2: 70472}
+
+X_train_main : (455354, 25)
+X_val        : (80357, 25)
+X_test       : (133928, 25)
+
+Proporsi akhir:
+Train main : 68.00%
+Validation : 12.00%
+Test       : 20.00%
+
+Balancing dilakukan di dalam CV pipeline pada tahap training.
+X_test hanya digunakan untuk evaluasi final.
+
+
+===== CELL 15 (markdown) =====
+--- SOURCE ---
+## 7. Membuat Model
+
+===== CELL 16 (code) =====
+--- SOURCE ---
+# Catatan kondisi eksperimen:
+# - "Without Balancing": tanpa penanganan imbalance sama sekali
+#   (tanpa class_weight, tanpa resampling) -> baseline murni.
+# - "With Balancing"   : RandomUnderSampler di dalam CV pipeline.
+# - LR & SVM memakai StandardScaler (sensitif skala); RF & XGBoost
+#   berbasis tree sehingga tidak memerlukan scaling.
+#
+# AUDIT FIX (M1 — budget tuning simetris):
+# tune_subsample untuk XGBoost di-set True pada KEDUA kondisi, sehingga
+# satu-satunya perbedaan antar skenario adalah balancing itu sendiri.
+# Perbandingan Without vs With Balancing menjadi apples-to-apples,
+# termasuk untuk CV Score dan Training Time.
+# ============================================================
+def get_models():
+    return {
+        "Logistic Regression": {
+            "model": Pipeline([
+                ("scaler", StandardScaler()),
+                ("clf", LogisticRegression(max_iter=1000, random_state=RANDOM_STATE))
+            ]),
+            "params": {"clf__C": [0.01, 0.1, 1, 10]},
+            "n_iter": 4,
+            "tune_subsample": False
+        },
+        "Random Forest": {
+            "model": RandomForestClassifier(random_state=RANDOM_STATE, n_jobs=-1),
+            "params": {
+                "n_estimators":     [200, 300],
+                "max_depth":        [15, 20, None],
+                "min_samples_leaf": [3, 5, 10],
+                "max_features":     ["sqrt", 0.5]
+            },
+            "n_iter": 15,
+            "tune_subsample": False
+        },
+        "SVM (Linear)": {
+            "model": Pipeline([
+                ("scaler", StandardScaler()),
+                ("clf", CalibratedClassifierCV(
+                    LinearSVC(random_state=RANDOM_STATE, max_iter=2000)))
+            ]),
+            "params": {"clf__estimator__C": [0.01, 0.1, 1]},
+            "n_iter": 3,
+            "tune_subsample": False
+        },
+        "XGBoost": {
+            "model": XGBClassifier(eval_metric='mlogloss', random_state=RANDOM_STATE,
+                                   n_jobs=-1, tree_method='hist'),
+            "params": {
+                "n_estimators":     [200, 300, 400],
+                "learning_rate":    [0.05, 0.08, 0.1, 0.15],
+                "max_depth":        [3, 4, 5, 6],
+                "subsample":        [0.7, 0.8, 0.9, 1.0],
+                "colsample_bytree": [0.7, 0.8, 0.9, 1.0],
+                "reg_alpha":        [0, 0.1, 0.5, 1.0],
+                "reg_lambda":       [1.0, 1.5, 2.0],
+                "min_child_weight": [1, 3, 5],
+                "gamma":            [0, 0.1, 0.3, 0.5]
+            },
+            "n_iter": 50,
+            "tune_subsample": True
+        }
+    }
+
+
+def get_models_balanced():
+    # class_weight TIDAK dipakai: undersampling sudah menyeimbangkan distribusi.
+    # Menggabungkan keduanya akan menggandakan efek balancing.
+    return {
+        "Logistic Regression": {
+            "model": ImbPipeline([
+                ("under",  RandomUnderSampler(sampling_strategy='auto',
+                                              random_state=RANDOM_STATE)),
+                ("scaler", StandardScaler()),
+                ("clf",    LogisticRegression(max_iter=1000, random_state=RANDOM_STATE))
+            ]),
+            "params": {"clf__C": [0.01, 0.1, 1, 10]},
+            "n_iter": 4,
+            "tune_subsample": False
+        },
+        "Random Forest": {
+            "model": ImbPipeline([
+                ("under", RandomUnderSampler(sampling_strategy='auto',
+                                             random_state=RANDOM_STATE)),
+                ("clf",   RandomForestClassifier(random_state=RANDOM_STATE, n_jobs=-1))
+            ]),
+            "params": {
+                "clf__n_estimators":     [200, 300],
+                "clf__max_depth":        [15, 20, None],
+                "clf__min_samples_leaf": [3, 5, 10],
+                "clf__max_features":     ["sqrt", 0.5]
+            },
+            "n_iter": 15,
+            "tune_subsample": False
+        },
+        "SVM (Linear)": {
+            "model": ImbPipeline([
+                ("under",  RandomUnderSampler(sampling_strategy='auto',
+                                              random_state=RANDOM_STATE)),
+                ("scaler", StandardScaler()),
+                ("clf",    CalibratedClassifierCV(
+                    LinearSVC(random_state=RANDOM_STATE, max_iter=2000)))
+            ]),
+            "params": {"clf__estimator__C": [0.01, 0.1, 1]},
+            "n_iter": 3,
+            "tune_subsample": False
+        },
+        "XGBoost": {
+            "model": ImbPipeline([
+                ("under", RandomUnderSampler(sampling_strategy='auto',
+                                             random_state=RANDOM_STATE)),
+                ("clf",   XGBClassifier(eval_metric='mlogloss', random_state=RANDOM_STATE,
+                                        n_jobs=-1, tree_method='hist'))
+            ]),
+            "params": {
+                "clf__n_estimators":     [200, 300, 400],
+                "clf__learning_rate":    [0.05, 0.08, 0.1, 0.15],
+                "clf__max_depth":        [3, 4, 5, 6],
+                "clf__subsample":        [0.7, 0.8, 0.9, 1.0],
+                "clf__colsample_bytree": [0.7, 0.8, 0.9, 1.0],
+                "clf__reg_alpha":        [0, 0.1, 0.5, 1.0],
+                "clf__reg_lambda":       [1.0, 1.5, 2.0],
+                "clf__min_child_weight": [1, 3, 5],
+                "clf__gamma":            [0, 0.1, 0.3, 0.5]
+            },
+            "n_iter": 50,
+            "tune_subsample": True
+        }
+    }
+
+print("Model definitions ready.")
+
+print("\nModel tanpa undersampling:")
+for name in get_models():
+    print(f"  - {name}")
+
+print("\nModel dengan undersampling pipeline:")
+for name in get_models_balanced():
+    print(f"  - {name}")
+
+print("\nDua skenario eksperimen disiapkan:")
+print("1. Tanpa balancing     : get_models()")
+print("2. Dengan undersampling: get_models_balanced()")
+print("Budget tuning identik di kedua skenario (termasuk subsample XGBoost),")
+print("sehingga satu-satunya variabel pembeda adalah balancing.")
+
+--- OUTPUT (stream) ---
+Model definitions ready.
+
+Model tanpa undersampling:
+  - Logistic Regression
+  - Random Forest
+  - SVM (Linear)
+  - XGBoost
+
+Model dengan undersampling pipeline:
+  - Logistic Regression
+  - Random Forest
+  - SVM (Linear)
+  - XGBoost
+
+Dua skenario eksperimen disiapkan:
+1. Tanpa balancing     : get_models()
+2. Dengan undersampling: get_models_balanced()
+Budget tuning identik di kedua skenario (termasuk subsample XGBoost),
+sehingga satu-satunya variabel pembeda adalah balancing.
+
+
+===== CELL 17 (markdown) =====
+--- SOURCE ---
+## 8. Training Model
+
+===== CELL 18 (code) =====
+--- SOURCE ---
+# ============================================================
+# 8. TRAINING MODEL
+# ============================================================
+# Model terbaik dipilih berdasarkan Validation F1-Macro.
+#
+# AUDIT FIX (M3 — disiplin test set):
+# Tahap ini TIDAK menyentuh test set sama sekali. Metrik yang dihitung
+# hanya CV score dan validation. Evaluasi test dilakukan:
+# - untuk MODEL FINAL: di sec. 10.1, setelah model final terkunci;
+# - untuk seluruh kandidat (kebutuhan pelaporan/insight): di sec. 10.3,
+#   SETELAH model final terkunci, sehingga angka test tidak dapat
+#   memengaruhi keputusan seleksi mana pun.
+# ============================================================
+
+def train_all_models(X_tr, y_tr, X_val, y_val, label="", model_fn=None):
+    """
+    Melatih seluruh model dari model_fn, melakukan hyperparameter tuning,
+    dan mengevaluasi model HANYA pada validation set.
+
+    Parameter:
+    - X_tr, y_tr   : data training utama
+    - X_val, y_val : data validation untuk seleksi model
+    - label        : nama skenario eksperimen
+    - model_fn     : get_models atau get_models_balanced
+    """
+
+    if model_fn is None:
+        model_fn = get_models
+
+    models = model_fn()
+    results = []
+    estimators = {}
+
+    X_tr_arr  = X_tr.values if hasattr(X_tr, "values") else np.array(X_tr)
+    y_tr_arr  = np.array(y_tr)
+    X_val_arr = X_val.values if hasattr(X_val, "values") else np.array(X_val)
+    y_val_arr = np.array(y_val)
+
+    for name, config in models.items():
+        print(f"\nTraining {name} [{label}]...")
+
+        # ----------------------------------------------------
+        # Subsampling untuk tuning model berat (simetris antar skenario)
+        # ----------------------------------------------------
+        use_subsample = config.get("tune_subsample", False) and len(X_tr_arr) > 100_000
+
+        if use_subsample:
+            sss = StratifiedShuffleSplit(
+                n_splits=1, test_size=0.8, random_state=RANDOM_STATE
+            )
+            tune_idx, _ = next(sss.split(X_tr_arr, y_tr_arr))
+            X_tune, y_tune = X_tr_arr[tune_idx], y_tr_arr[tune_idx]
+            print(f"  Tuning pada {len(X_tune):,} sampel (~20% data training); "
+                  f"refit best params pada data training penuh.")
+        else:
+            X_tune, y_tune = X_tr_arr, y_tr_arr
+
+        # ----------------------------------------------------
+        # Hyperparameter tuning dengan RandomizedSearchCV
+        # ----------------------------------------------------
+        search = RandomizedSearchCV(
+            estimator=config["model"],
+            param_distributions=config["params"],
+            n_iter=config.get("n_iter", 20),
+            cv=3,
+            scoring="f1_macro",
+            n_jobs=1,
+            random_state=RANDOM_STATE,
+            refit=True
+        )
+
+        start = time.time()
+        search.fit(X_tune, y_tune)
+
+        # Jika tuning pada subsample, retrain best params pada train penuh
+        if use_subsample:
+            best_model = search.best_estimator_
+            best_model.fit(X_tr_arr, y_tr_arr)
+        else:
+            best_model = search.best_estimator_
+
+        elapsed  = time.time() - start
+        cv_score = round(search.best_score_, 4)
+        cv_scope = "subsample-20%" if use_subsample else "train-penuh"
+
+        estimators[(label, name)] = best_model
+
+        # ----------------------------------------------------
+        # Evaluasi HANYA pada validation set (seleksi model)
+        # ----------------------------------------------------
+        val_pred = best_model.predict(X_val_arr)
+
+        val_acc          = accuracy_score(y_val_arr, val_pred)
+        val_f1_weighted  = f1_score(y_val_arr, val_pred, average="weighted")
+        val_f1_macro     = f1_score(y_val_arr, val_pred, average="macro")
+
+        results.append({
+            "Model": name,
+            "Condition": label,
+
+            "Val Accuracy": round(val_acc, 4),
+            "Val F1-Weighted": round(val_f1_weighted, 4),
+            "Val F1-Macro": round(val_f1_macro, 4),
+
+            "CV Score": cv_score,
+            "CV Scope": cv_scope,
+            "Training Time": round(elapsed, 2),
+            "Best Params": search.best_params_,
+        })
+
+        print(
+            f"  -> Val F1-Macro: {val_f1_macro:.4f} | "
+            f"Val Acc: {val_acc:.4f} | "
+            f"CV: {cv_score:.4f} [{cv_scope}] | "
+            f"Time: {elapsed:.1f}s"
+        )
+
+    return results, estimators
+
+
+# ============================================================
+# Training skenario 1: Without Balancing
+# ============================================================
+
+print("\n=== Training WITHOUT Balancing ===")
+
+results_no_bal, estimators_no_bal = train_all_models(
+    X_tr=X_train_main,
+    y_tr=y_train_main,
+    X_val=X_val,
+    y_val=y_val,
+    label="Without Balancing",
+    model_fn=get_models
+)
+
+
+# ============================================================
+# Training skenario 2: With Balancing
+# ============================================================
+
+print("\n=== Training WITH Balancing ===")
+print("Balancing dilakukan menggunakan RandomUnderSampler di dalam CV pipeline.")
+
+results_bal, estimators_bal = train_all_models(
+    X_tr=X_train_main,
+    y_tr=y_train_main,
+    X_val=X_val,
+    y_val=y_val,
+    label="With Balancing",
+    model_fn=get_models_balanced
+)
+
+
+# ============================================================
+# Gabungkan hasil kedua skenario
+# ============================================================
+
+all_results = results_no_bal + results_bal
+
+results_df = pd.DataFrame([
+    {k: v for k, v in r.items() if k not in ["y_pred", "report"]}
+    for r in all_results
+])
+
+
+# ============================================================
+# Tampilkan seluruh hasil (METRIK VALIDATION + CV SAJA)
+# ============================================================
+
+print("\n=== Full Results (Validation/CV — test belum disentuh) ===")
+
+display_cols = [
+    "Model",
+    "Condition",
+    "Val F1-Macro",
+    "Val F1-Weighted",
+    "Val Accuracy",
+    "CV Score",
+    "CV Scope",
+    "Training Time"
+]
+
+print(
+    results_df[display_cols]
+    .sort_values(by="Val F1-Macro", ascending=False)
+    .to_string(index=False)
+)
+
+
+# ============================================================
+# Pratinjau model terbaik berdasarkan Validation F1-Macro
+# ============================================================
+# Pemilihan model FINAL dilakukan di tahap 10.1 setelah threshold
+# optimization; blok ini hanya pratinjau.
+
+preview_best = results_df.sort_values(
+    by=["Val F1-Macro", "Val F1-Weighted"],
+    ascending=False
+).iloc[0]
+
+print("\n=== Pratinjau Model Terbaik per Validation F1-Macro (sebelum threshold) ===")
+print(preview_best[[
+    "Model", "Condition", "Val F1-Macro", "Val F1-Weighted",
+    "CV Score", "Training Time", "Best Params"
+]])
+
+print(
+    "\nCatatan metodologis: seluruh angka di tahap ini berasal dari CV dan "
+    "validation set. Test set belum pernah dievaluasi oleh model mana pun, "
+    "sehingga tidak mungkin memengaruhi seleksi."
+)
+
+--- OUTPUT (stream) ---
+
+=== Training WITHOUT Balancing ===
+
+Training Logistic Regression [Without Balancing]...
+  -> Val F1-Macro: 0.7779 | Val Acc: 0.8145 | CV: 0.7816 [train-penuh] | Time: 73.3s
+
+Training Random Forest [Without Balancing]...
+  -> Val F1-Macro: 0.8215 | Val Acc: 0.8515 | CV: 0.8214 [train-penuh] | Time: 706.0s
+
+Training SVM (Linear) [Without Balancing]...
+  -> Val F1-Macro: 0.7671 | Val Acc: 0.8083 | CV: 0.7736 [train-penuh] | Time: 12008.7s
+
+Training XGBoost [Without Balancing]...
+  Tuning pada 91,070 sampel (~20% data training); refit best params pada data training penuh.
+  -> Val F1-Macro: 0.8205 | Val Acc: 0.8505 | CV: 0.8184 [subsample-20%] | Time: 176.5s
+
+=== Training WITH Balancing ===
+Balancing dilakukan menggunakan RandomUnderSampler di dalam CV pipeline.
+
+Training Logistic Regression [With Balancing]...
+  -> Val F1-Macro: 0.7707 | Val Acc: 0.7989 | CV: 0.7714 [train-penuh] | Time: 41.6s
+
+Training Random Forest [With Balancing]...
+  -> Val F1-Macro: 0.8091 | Val Acc: 0.8344 | CV: 0.8082 [train-penuh] | Time: 208.9s
+
+Training SVM (Linear) [With Balancing]...
+  -> Val F1-Macro: 0.7649 | Val Acc: 0.7894 | CV: 0.7688 [train-penuh] | Time: 4495.6s
+
+Training XGBoost [With Balancing]...
+  Tuning pada 91,070 sampel (~20% data training); refit best params pada data training penuh.
+  -> Val F1-Macro: 0.8082 | Val Acc: 0.8338 | CV: 0.8035 [subsample-20%] | Time: 122.6s
+
+=== Full Results (Validation/CV — test belum disentuh) ===
+              Model         Condition  Val F1-Macro  Val F1-Weighted  Val Accuracy  CV Score      CV Scope  Training Time
+      Random Forest Without Balancing        0.8215           0.8470        0.8515    0.8214   train-penuh         706.05
+            XGBoost Without Balancing        0.8205           0.8460        0.8505    0.8184 subsample-20%         176.55
+      Random Forest    With Balancing        0.8091           0.8364        0.8344    0.8082   train-penuh         208.89
+            XGBoost    With Balancing        0.8082           0.8359        0.8338    0.8035 subsample-20%         122.60
+Logistic Regression Without Balancing        0.7779           0.8118        0.8145    0.7816   train-penuh          73.28
+Logistic Regression    With Balancing        0.7707           0.8008        0.7989    0.7714   train-penuh          41.64
+       SVM (Linear) Without Balancing        0.7671           0.8049        0.8083    0.7736   train-penuh       12008.69
+       SVM (Linear)    With Balancing        0.7649           0.7925        0.7894    0.7688   train-penuh        4495.58
+
+=== Pratinjau Model Terbaik per Validation F1-Macro (sebelum threshold) ===
+Model                                                  Random Forest
+Condition                                          Without Balancing
+Val F1-Macro                                                  0.8215
+Val F1-Weighted                                                0.847
+CV Score                                                      0.8214
+Training Time                                                 706.05
+Best Params        {'n_estimators': 300, 'min_samples_leaf': 5, '...
+Name: 1, dtype: object
+
+Catatan metodologis: seluruh angka di tahap ini berasal dari CV dan validation set. Test set belum pernah dievaluasi oleh model mana pun, sehingga tidak mungkin memengaruhi seleksi.
+
+
+===== CELL 19 (markdown) =====
+--- SOURCE ---
+## 9. Threshold Optimization
+
+===== CELL 20 (code) =====
+--- SOURCE ---
+# ── Threshold Optimization ───────────────────────────────────────────────────
+# X_val dipakai untuk tuning threshold — data ini tidak dilihat saat training.
+# X_test belum pernah dievaluasi sampai tahap 10.1.
+#
+# AUDIT FIX:
+# - Threshold disimpan dalam DUA bentuk: mentah (dipakai untuk semua
+#   prediksi/evaluasi/deployment) dan bulat-3-desimal (display saja).
+# - Constraint keamanan: rasio kesalahan kritis weak->strong
+#   (password lemah diprediksi KUAT) dibatasi maksimum MAX_WEAK_TO_STRONG.
+#   Kesalahan weak->medium tidak dibatasi (bergeser satu tingkat,
+#   konservatif). Weak recall tetap dilaporkan sebagai informasi.
+# - Mode dipisah jadi tiga string tak ambigu:
+#   "Constrained"   : constraint weak->strong terpenuhi
+#   "Unconstrained" : tidak ada threshold yang memenuhi constraint,
+#                     pakai best-F1 tanpa constraint
+#   "NoProba"       : model tanpa predict_proba, threshold tidak berlaku
+
+print("=" * 60)
+print("THRESHOLD OPTIMIZATION")
+print("=" * 60)
+print(f"Validation set (X_val): {len(X_val):,} sampel")
+print(f"Constraint keamanan: rasio weak->strong maksimum {MAX_WEAK_TO_STRONG:.0%}")
+print("X_val digunakan untuk tuning threshold, bukan untuk training model.")
+print("X_test tetap disimpan untuk evaluasi final.")
+
+
+def optimize_thresholds(model, X_v, y_v, max_ws_rate=MAX_WEAK_TO_STRONG):
+    """
+    Mencari threshold terbaik berdasarkan F1-Macro pada validation set,
+    dengan constraint keamanan: rasio kesalahan kritis weak->strong
+    (password weak diprediksi strong) <= max_ws_rate.
+
+    Return: (thresholds_mentah, f1, mode)
+    mode: "Constrained" / "Unconstrained" / "NoProba"
+    """
+
+    try:
+        proba = model.predict_proba(X_v)
+    except AttributeError:
+        y_pred_default = model.predict(X_v)
+        return (
+            np.array([1/3, 1/3, 1/3]),
+            f1_score(y_v, y_pred_default, average="macro", zero_division=0),
+            "NoProba"
+        )
+
+    best_thresholds = np.array([1/3, 1/3, 1/3])
+    best_f1 = 0.0
+
+    best_con_thresh = None
+    best_con_f1 = 0.0
+
+    weak_mask = (y_v == 0)
+    n_weak = max(int(weak_mask.sum()), 1)
+
+    for t0 in np.arange(0.10, 0.55, 0.05):
+        for t1 in np.arange(0.15, 0.65, 0.05):
+            for t2 in np.arange(0.15, 0.65, 0.05):
+
+                thresholds = np.array([t0, t1, t2])
+
+                # Semakin kecil threshold suatu kelas, semakin mudah
+                # kelas itu dipilih
+                y_pred = np.argmax(proba / thresholds, axis=1)
+
+                f1_macro = f1_score(
+                    y_v, y_pred, average="macro", zero_division=0
+                )
+
+                # Rasio kesalahan kritis: weak diprediksi strong
+                ws_rate = float((y_pred[weak_mask] == 2).sum()) / n_weak
+
+                if f1_macro > best_f1:
+                    best_f1 = f1_macro
+                    best_thresholds = thresholds.copy()
+
+                if ws_rate <= max_ws_rate and f1_macro > best_con_f1:
+                    best_con_f1 = f1_macro
+                    best_con_thresh = thresholds.copy()
+
+    if best_con_thresh is not None:
+        return best_con_thresh, best_con_f1, "Constrained"
+
+    return best_thresholds, best_f1, "Unconstrained"
+
+
+# ============================================================
+# Optimasi threshold untuk tiap model
+# ============================================================
+
+threshold_results = []
+
+model_names = [r["Model"] for r in results_no_bal]
+
+for name in model_names:
+    model_no  = estimators_no_bal.get(("Without Balancing", name))
+    model_bal = estimators_bal.get(("With Balancing", name))
+
+    r_no  = next(r for r in results_no_bal if r["Model"] == name)
+    r_bal = next(r for r in results_bal if r["Model"] == name)
+
+    # Pilih versi model berdasarkan Validation F1-Macro
+    if r_no["Val F1-Macro"] >= r_bal["Val F1-Macro"]:
+        best_base  = model_no
+        base_cond  = "Without Balancing"
+        f1_default = r_no["Val F1-Macro"]
+    else:
+        best_base  = model_bal
+        base_cond  = "With Balancing"
+        f1_default = r_bal["Val F1-Macro"]
+
+    print(f"\nOptimizing {name} [{base_cond}] pada X_val...")
+
+    opt_thresholds, f1_val_tuned, thresh_mode = optimize_thresholds(
+        best_base, X_val, y_val, max_ws_rate=MAX_WEAK_TO_STRONG
+    )
+
+    # Evaluasi ulang threshold (mentah) pada X_val
+    weak_mask_val = (np.array(y_val) == 0)
+    n_weak_val = max(int(weak_mask_val.sum()), 1)
+
+    try:
+        proba_val    = best_base.predict_proba(X_val)
+        y_pred_tuned = np.argmax(proba_val / opt_thresholds, axis=1)
+        f1_tuned = f1_score(y_val, y_pred_tuned, average="macro", zero_division=0)
+    except AttributeError:
+        y_pred_tuned = best_base.predict(X_val)
+        f1_tuned = f1_default
+
+    # Metrik keamanan pada X_val:
+    # - ws_rate_val : constraint (weak->strong)
+    # - weak_recall : dilaporkan sebagai informasi, bukan constraint
+    ws_rate_val = float((y_pred_tuned[weak_mask_val] == 2).sum()) / n_weak_val
+    weak_recall = recall_score(
+        y_val, y_pred_tuned, labels=[0], average="macro", zero_division=0
+    )
+
+    gain = f1_tuned - f1_default
+    gain_text = f"+{gain:.4f}" if gain >= 0 else f"{gain:.4f}"
+
+    print(
+        f"  Val F1 default: {f1_default:.4f} "
+        f"-> tuned: {f1_tuned:.4f} "
+        f"[{gain_text}] [{thresh_mode}] "
+        f"| Weak->Strong: {ws_rate_val:.2%} "
+        f"| Weak Recall: {weak_recall:.4f}"
+    )
+
+    threshold_results.append({
+        "Model": name,
+        "Condition": base_cond,
+        "F1 Default": round(f1_default, 4),
+        "F1 Tuned": round(f1_tuned, 4),
+        "Gain": round(gain, 4),
+        "Weak->Strong": round(ws_rate_val, 4),   # constraint keamanan
+        "Weak Recall": round(weak_recall, 4),     # informasi
+        # Mentah: dipakai untuk SEMUA prediksi & deployment
+        "Thresholds Raw": [float(t) for t in opt_thresholds],
+        # Bulat: display saja
+        "Thresholds": [round(float(t), 3) for t in opt_thresholds],
+        "Mode": thresh_mode
+    })
+
+
+# ============================================================
+# Tabel hasil threshold optimization
+# ============================================================
+
+threshold_df = pd.DataFrame(threshold_results)
+
+print("\n=== Threshold Optimization Results ===")
+print(
+    threshold_df[[
+        "Model", "Condition", "F1 Default", "F1 Tuned",
+        "Gain", "Weak->Strong", "Weak Recall", "Thresholds", "Mode"
+    ]]
+    .sort_values(by="F1 Tuned", ascending=False)
+    .to_string(index=False)
+)
+
+
+# ============================================================
+# Visualisasi hasil threshold optimization
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(11, 5))
+
+x = np.arange(len(threshold_results))
+width = 0.35
+
+bars1 = ax.bar(
+    x - width / 2,
+    [r["F1 Default"] for r in threshold_results],
+    width, label="Default Threshold (Val F1)", alpha=0.85
+)
+
+bars2 = ax.bar(
+    x + width / 2,
+    [r["F1 Tuned"] for r in threshold_results],
+    width, label="Optimized Threshold (Val F1)", alpha=0.85
+)
+
+ax.set_title("Threshold Optimization: Val F1 Default vs Tuned",
+             fontsize=11, fontweight="bold")
+ax.set_xticks(x)
+ax.set_xticklabels([r["Model"] for r in threshold_results],
+                   fontsize=10, rotation=15)
+ax.set_ylabel("F1-Macro (Validation)")
+ax.set_ylim(0.5, 1.05)
+ax.legend()
+ax.grid(axis="y", alpha=0.3)
+
+for bar in list(bars1) + list(bars2):
+    ax.text(bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 0.004,
+            f"{bar.get_height():.4f}", ha="center", fontsize=8)
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# Verifikasi classification report pada validation set
+# (memakai threshold MENTAH — konsisten dengan evaluasi & deployment)
+# ============================================================
+
+print("\n=== Verifikasi Spesifikasi Keamanan setelah Threshold Optimization ===")
+
+for r in threshold_results:
+    name = r["Model"]
+    cond = r["Condition"]
+    thresholds = np.array(r["Thresholds Raw"])
+
+    if cond == "Without Balancing":
+        model = estimators_no_bal[("Without Balancing", name)]
+    else:
+        model = estimators_bal[("With Balancing", name)]
+
+    try:
+        y_pred_val = np.argmax(model.predict_proba(X_val) / thresholds, axis=1)
+    except AttributeError:
+        y_pred_val = model.predict(X_val)
+
+    _wm = (np.array(y_val) == 0)
+    _ws = float((y_pred_val[_wm] == 2).sum()) / max(int(_wm.sum()), 1)
+
+    print(f"\n{name} [{cond}] [{r.get('Mode', '?')}] "
+          f"| Weak->Strong: {_ws:.2%} (maks {MAX_WEAK_TO_STRONG:.0%})")
+    print(classification_report(y_val, y_pred_val,
+                                target_names=CLASS_NAMES, zero_division=0))
+
+--- OUTPUT (stream) ---
+============================================================
+THRESHOLD OPTIMIZATION
+============================================================
+Validation set (X_val): 80,357 sampel
+Constraint keamanan: rasio weak->strong maksimum 5%
+X_val digunakan untuk tuning threshold, bukan untuk training model.
+X_test tetap disimpan untuk evaluasi final.
+
+Optimizing Logistic Regression [Without Balancing] pada X_val...
+  Val F1 default: 0.7779 -> tuned: 0.7243 [-0.0536] [Constrained] | Weak->Strong: 4.65% | Weak Recall: 0.7824
+
+Optimizing Random Forest [Without Balancing] pada X_val...
+  Val F1 default: 0.8215 -> tuned: 0.8111 [-0.0104] [Constrained] | Weak->Strong: 4.88% | Weak Recall: 0.7530
+
+Optimizing SVM (Linear) [Without Balancing] pada X_val...
+  Val F1 default: 0.7671 -> tuned: 0.7147 [-0.0524] [Constrained] | Weak->Strong: 4.68% | Weak Recall: 0.7059
+
+Optimizing XGBoost [Without Balancing] pada X_val...
+  Val F1 default: 0.8205 -> tuned: 0.8094 [-0.0111] [Constrained] | Weak->Strong: 4.73% | Weak Recall: 0.7558
+
+=== Threshold Optimization Results ===
+              Model         Condition  F1 Default  F1 Tuned    Gain  Weak->Strong  Weak Recall         Thresholds        Mode
+      Random Forest Without Balancing      0.8215    0.8111 -0.0104        0.0488       0.7530 [0.25, 0.25, 0.55] Constrained
+            XGBoost Without Balancing      0.8205    0.8094 -0.0111        0.0473       0.7558   [0.2, 0.2, 0.45] Constrained
+Logistic Regression Without Balancing      0.7779    0.7243 -0.0536        0.0465       0.7824   [0.1, 0.2, 0.55] Constrained
+       SVM (Linear) Without Balancing      0.7671    0.7147 -0.0524        0.0468       0.7059  [0.15, 0.2, 0.55] Constrained
+
+--- OUTPUT (display_data) ---
+<Figure size 1100x500 with 1 Axes>
+--- OUTPUT (stream) ---
+
+=== Verifikasi Spesifikasi Keamanan setelah Threshold Optimization ===
+
+Logistic Regression [Without Balancing] [Constrained] | Weak->Strong: 4.65% (maks 5%)
+              precision    recall  f1-score   support
+
+        weak       0.67      0.78      0.72     15321
+      medium       0.57      0.72      0.64     22752
+      strong       0.92      0.73      0.82     42284
+
+    accuracy                           0.74     80357
+   macro avg       0.72      0.74      0.72     80357
+weighted avg       0.77      0.74      0.75     80357
+
+
+Random Forest [Without Balancing] [Constrained] | Weak->Strong: 4.88% (maks 5%)
+              precision    recall  f1-score   support
+
+        weak       0.78      0.75      0.77     15321
+      medium       0.72      0.82      0.77     22752
+      strong       0.92      0.87      0.90     42284
+
+    accuracy                           0.83     80357
+   macro avg       0.81      0.81      0.81     80357
+weighted avg       0.84      0.83      0.84     80357
+
+
+SVM (Linear) [Without Balancing] [Constrained] | Weak->Strong: 4.68% (maks 5%)
+              precision    recall  f1-score   support
+
+        weak       0.76      0.71      0.73     15321
+      medium       0.52      0.81      0.64     22752
+      strong       0.92      0.67      0.77     42284
+
+    accuracy                           0.72     80357
+   macro avg       0.73      0.73      0.71     80357
+weighted avg       0.78      0.72      0.73     80357
+
+
+XGBoost [Without Balancing] [Constrained] | Weak->Strong: 4.73% (maks 5%)
+              precision    recall  f1-score   support
+
+        weak       0.77      0.76      0.76     15321
+      medium       0.73      0.82      0.77     22752
+      strong       0.92      0.87      0.90     42284
+
+    accuracy                           0.83     80357
+   macro avg       0.81      0.81      0.81     80357
+weighted avg       0.84      0.83      0.83     80357
+
+
+
+===== CELL 21 (markdown) =====
+--- SOURCE ---
+## 10. Final Model
+
+===== CELL 22 (markdown) =====
+--- SOURCE ---
+**[CELL 23]**
+
+### 10.1 Final Classification Report
+
+===== CELL 23 (code) =====
+--- SOURCE ---
+# ============================================================
+# 10.1 FINAL TEST PERFORMANCE
+# ============================================================
+# Cell ini:
+# 1. Memilih model final berdasarkan threshold optimization pada
+#    validation set (F1 Tuned).
+# 2. Mengambil estimator final.
+# 3. INI ADALAH PEMAKAIAN PERTAMA X_test DI SELURUH NOTEBOOK.
+#    Prediksi & metrik final dihitung pada test set.
+# 4. Memverifikasi spesifikasi keamanan pada test: rasio kesalahan
+#    kritis weak->strong harus <= MAX_WEAK_TO_STRONG.
+# ============================================================
+
+print("=" * 60)
+print("10.1 FINAL TEST PERFORMANCE")
+print("=" * 60)
+
+threshold_df = pd.DataFrame(threshold_results)
+
+print("\n=== Threshold Optimization Summary ===")
+print(
+    threshold_df[[
+        "Model", "Condition", "F1 Default", "F1 Tuned",
+        "Gain", "Weak->Strong", "Weak Recall", "Thresholds", "Mode"
+    ]]
+    .sort_values(by="F1 Tuned", ascending=False)
+    .to_string(index=False)
+)
+
+
+# ============================================================
+# 1. Pilih model final berdasarkan F1 Tuned pada validation set
+# ============================================================
+
+best_threshold_row = threshold_df.sort_values(
+    by=["F1 Tuned", "F1 Default"],
+    ascending=False
+).iloc[0]
+
+final_model_name = best_threshold_row["Model"]
+final_condition  = best_threshold_row["Condition"]
+# Threshold MENTAH untuk semua prediksi/evaluasi/deployment
+final_thresholds = np.array(best_threshold_row["Thresholds Raw"], dtype=float)
+
+print("\n=== Model Final Terpilih ===")
+print(f"Model              : {final_model_name}")
+print(f"Condition          : {final_condition}")
+print(f"Val F1 Default     : {best_threshold_row['F1 Default']:.4f}")
+print(f"Val F1 Tuned       : {best_threshold_row['F1 Tuned']:.4f}")
+print(f"Gain               : {best_threshold_row['Gain']:.4f}")
+print(f"Val Weak->Strong   : {best_threshold_row['Weak->Strong']:.2%} "
+      f"(maks {MAX_WEAK_TO_STRONG:.0%})")
+print(f"Val Weak Recall    : {best_threshold_row['Weak Recall']:.4f} (info)")
+print(f"Thresholds (raw)   : {final_thresholds}")
+print(f"Threshold Mode     : {best_threshold_row['Mode']}")
+
+
+# ============================================================
+# 2. Ambil estimator final
+# ============================================================
+
+def get_final_estimator(condition, model_name):
+    if condition == "Without Balancing":
+        estimator_dict = estimators_no_bal
+    elif condition == "With Balancing":
+        estimator_dict = estimators_bal
+    else:
+        raise ValueError(f"Condition tidak dikenal: {condition}")
+
+    if (condition, model_name) in estimator_dict:
+        return estimator_dict[(condition, model_name)]
+    if model_name in estimator_dict:
+        return estimator_dict[model_name]
+
+    raise KeyError(f"Estimator tidak ditemukan untuk {model_name} [{condition}]")
+
+
+final_model = get_final_estimator(
+    condition=final_condition,
+    model_name=final_model_name
+)
+
+
+# ============================================================
+# 3. Prediksi final pada X_test — pemakaian pertama test set
+# ============================================================
+
+X_test_arr = X_test.values if hasattr(X_test, "values") else np.array(X_test)
+y_test_arr = np.array(y_test)
+
+try:
+    proba_test = final_model.predict_proba(X_test_arr)
+    y_pred_final = np.argmax(proba_test / final_thresholds, axis=1)
+    prediction_mode = "Optimized Threshold"
+except AttributeError:
+    y_pred_final = final_model.predict(X_test_arr)
+    prediction_mode = "Default Prediction"
+
+
+# ============================================================
+# 4. Hitung metrik final pada test set
+# ============================================================
+
+final_acc = accuracy_score(y_test_arr, y_pred_final)
+final_f1_macro = f1_score(y_test_arr, y_pred_final,
+                          average="macro", zero_division=0)
+final_f1_weighted = f1_score(y_test_arr, y_pred_final,
+                             average="weighted", zero_division=0)
+
+print("\n=== Final Test Performance ===")
+print(f"Prediction Mode : {prediction_mode}")
+print(f"Test Accuracy   : {final_acc:.4f}")
+print(f"Test F1-Macro   : {final_f1_macro:.4f}")
+print(f"Test F1-Weighted: {final_f1_weighted:.4f}")
+
+
+# ============================================================
+# 5. Classification report final
+# ============================================================
+
+print("\n=== Final Classification Report ===")
+print(classification_report(y_test_arr, y_pred_final,
+                            target_names=CLASS_NAMES, zero_division=0))
+
+final_report_dict = classification_report(
+    y_test_arr, y_pred_final,
+    target_names=CLASS_NAMES, output_dict=True, zero_division=0
+)
+
+
+# ============================================================
+# 6. Verifikasi spesifikasi keamanan pada TEST set
+# ============================================================
+# Constraint weak->strong hanya ditegakkan saat tuning pada X_val.
+# Di sini diverifikasi ulang pada test set: jika gagal, model final
+# tidak memenuhi spesifikasi keamanan dan harus ditinjau ulang.
+
+weak_mask_test = (y_test_arr == 0)
+n_weak_test = max(int(weak_mask_test.sum()), 1)
+test_ws_rate = float((y_pred_final[weak_mask_test] == 2).sum()) / n_weak_test
+test_weak_recall = final_report_dict["weak"]["recall"]
+
+print("\n=== Verifikasi Spesifikasi Keamanan (Test) ===")
+print(f"Batas weak->strong maksimum : {MAX_WEAK_TO_STRONG:.0%}")
+print(f"Test weak->strong rate      : {test_ws_rate:.2%} "
+      f"({int((y_pred_final[weak_mask_test] == 2).sum()):,} "
+      f"dari {n_weak_test:,} weak)")
+print(f"Test weak recall (info)     : {test_weak_recall:.4f}")
+
+if test_ws_rate <= MAX_WEAK_TO_STRONG:
+    print("STATUS: LULUS — rasio weak->strong di bawah batas spesifikasi.")
+else:
+    print("*" * 60)
+    print(f"WARNING: weak->strong rate ({test_ws_rate:.2%}) MELEBIHI "
+          f"batas {MAX_WEAK_TO_STRONG:.0%}.")
+    print("Model final TIDAK memenuhi spesifikasi keamanan — tinjau ulang")
+    print("pemilihan model/threshold sebelum melaporkan hasil.")
+    print("*" * 60)
+
+
+# ============================================================
+# 7. Simpan ringkasan evaluasi final
+# ============================================================
+
+final_eval_summary = {
+    "Model": final_model_name,
+    "Condition": final_condition,
+    "Prediction Mode": prediction_mode,
+    "Thresholds": [round(float(t), 3) for t in final_thresholds],
+
+    "Test Accuracy": round(final_acc, 4),
+    "Test F1-Macro": round(final_f1_macro, 4),
+    "Test F1-Weighted": round(final_f1_weighted, 4),
+
+    "Weak->Strong Rate": round(test_ws_rate, 4),
+
+    "Precision Macro": round(final_report_dict["macro avg"]["precision"], 4),
+    "Recall Macro": round(final_report_dict["macro avg"]["recall"], 4),
+
+    "Weak Precision": round(final_report_dict["weak"]["precision"], 4),
+    "Weak Recall": round(final_report_dict["weak"]["recall"], 4),
+    "Weak F1": round(final_report_dict["weak"]["f1-score"], 4),
+
+    "Medium Precision": round(final_report_dict["medium"]["precision"], 4),
+    "Medium Recall": round(final_report_dict["medium"]["recall"], 4),
+    "Medium F1": round(final_report_dict["medium"]["f1-score"], 4),
+
+    "Strong Precision": round(final_report_dict["strong"]["precision"], 4),
+    "Strong Recall": round(final_report_dict["strong"]["recall"], 4),
+    "Strong F1": round(final_report_dict["strong"]["f1-score"], 4),
+}
+
+final_eval_summary_df = pd.DataFrame([final_eval_summary])
+
+print("\n=== Final Evaluation Summary ===")
+print(final_eval_summary_df.to_string(index=False))
+
+print(
+    "\nCatatan metodologis: model final dipilih murni dari validation set "
+    "(threshold optimization). Cell ini adalah pemakaian pertama X_test "
+    "di seluruh pipeline."
+)
+
+--- OUTPUT (stream) ---
+============================================================
+10.1 FINAL TEST PERFORMANCE
+============================================================
+
+=== Threshold Optimization Summary ===
+              Model         Condition  F1 Default  F1 Tuned    Gain  Weak->Strong  Weak Recall         Thresholds        Mode
+      Random Forest Without Balancing      0.8215    0.8111 -0.0104        0.0488       0.7530 [0.25, 0.25, 0.55] Constrained
+            XGBoost Without Balancing      0.8205    0.8094 -0.0111        0.0473       0.7558   [0.2, 0.2, 0.45] Constrained
+Logistic Regression Without Balancing      0.7779    0.7243 -0.0536        0.0465       0.7824   [0.1, 0.2, 0.55] Constrained
+       SVM (Linear) Without Balancing      0.7671    0.7147 -0.0524        0.0468       0.7059  [0.15, 0.2, 0.55] Constrained
+
+=== Model Final Terpilih ===
+Model              : Random Forest
+Condition          : Without Balancing
+Val F1 Default     : 0.8215
+Val F1 Tuned       : 0.8111
+Gain               : -0.0104
+Val Weak->Strong   : 4.88% (maks 5%)
+Val Weak Recall    : 0.7530 (info)
+Thresholds (raw)   : [0.25 0.25 0.55]
+Threshold Mode     : Constrained
+
+=== Final Test Performance ===
+Prediction Mode : Optimized Threshold
+Test Accuracy   : 0.8344
+Test F1-Macro   : 0.8121
+Test F1-Weighted: 0.8364
+
+=== Final Classification Report ===
+              precision    recall  f1-score   support
+
+        weak       0.78      0.76      0.77     25535
+      medium       0.73      0.82      0.77     37921
+      strong       0.92      0.87      0.90     70472
+
+    accuracy                           0.83    133928
+   macro avg       0.81      0.82      0.81    133928
+weighted avg       0.84      0.83      0.84    133928
+
+
+=== Verifikasi Spesifikasi Keamanan (Test) ===
+Batas weak->strong maksimum : 5%
+Test weak->strong rate      : 4.73% (1,207 dari 25,535 weak)
+Test weak recall (info)     : 0.7601
+STATUS: LULUS — rasio weak->strong di bawah batas spesifikasi.
+
+=== Final Evaluation Summary ===
+        Model         Condition     Prediction Mode         Thresholds  Test Accuracy  Test F1-Macro  Test F1-Weighted  Weak->Strong Rate  Precision Macro  Recall Macro  Weak Precision  Weak Recall  Weak F1  Medium Precision  Medium Recall  Medium F1  Strong Precision  Strong Recall  Strong F1
+Random Forest Without Balancing Optimized Threshold [0.25, 0.25, 0.55]         0.8344         0.8121            0.8364             0.0473           0.8106         0.816          0.7827       0.7601   0.7712            0.7252         0.8175     0.7686             0.924         0.8704     0.8964
+
+Catatan metodologis: model final dipilih murni dari validation set (threshold optimization). Cell ini adalah pemakaian pertama X_test di seluruh pipeline.
+
+
+===== CELL 24 (markdown) =====
+--- SOURCE ---
+**[CELL 25]**
+
+### 10.2 Confusion Matrix Model Final
+
+===== CELL 25 (code) =====
+--- SOURCE ---
+# ============================================================
+# 10.2 FINAL CONFUSION MATRIX
+# ============================================================
+# Cell ini digunakan untuk menampilkan confusion matrix dari model final.
+#
+# Input utama:
+# - y_test_arr
+# - y_pred_final
+# - final_model_name
+# - final_condition
+#
+# Variabel tersebut dihasilkan dari cell 10.1 Final Test Performance.
+# ============================================================
+
+print("=" * 60)
+print("10.2 FINAL CONFUSION MATRIX")
+print("=" * 60)
+
+
+# ============================================================
+# 1. Confusion Matrix Final - jumlah asli
+# ============================================================
+
+cm_final = confusion_matrix(
+    y_test_arr,
+    y_pred_final
+)
+
+plt.figure(figsize=(6, 5))
+
+sns.heatmap(
+    cm_final,
+    annot=True,
+    fmt="d",
+    xticklabels=CLASS_NAMES,
+    yticklabels=CLASS_NAMES,
+    cmap="Blues",
+    cbar=False
+)
+
+plt.title(
+    f"Final Confusion Matrix\n{final_model_name} [{final_condition}]",
+    fontsize=12,
+    fontweight="bold"
+)
+
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# 2. Normalized Confusion Matrix Final
+# ============================================================
+
+cm_final_norm = confusion_matrix(
+    y_test_arr,
+    y_pred_final,
+    normalize="true"
+)
+
+plt.figure(figsize=(6, 5))
+
+sns.heatmap(
+    cm_final_norm,
+    annot=True,
+    fmt=".2f",
+    xticklabels=CLASS_NAMES,
+    yticklabels=CLASS_NAMES,
+    cmap="Blues",
+    vmin=0,
+    vmax=1,
+    cbar=False
+)
+
+plt.title(
+    f"Final Normalized Confusion Matrix\n{final_model_name} [{final_condition}]",
+    fontsize=12,
+    fontweight="bold"
+)
+
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# 3. Tampilkan confusion matrix dalam bentuk tabel
+# ============================================================
+
+cm_final_df = pd.DataFrame(
+    cm_final,
+    index=[f"Actual {c}" for c in CLASS_NAMES],
+    columns=[f"Predicted {c}" for c in CLASS_NAMES]
+)
+
+cm_final_norm_df = pd.DataFrame(
+    cm_final_norm,
+    index=[f"Actual {c}" for c in CLASS_NAMES],
+    columns=[f"Predicted {c}" for c in CLASS_NAMES]
+)
+
+print("\n=== Confusion Matrix Final - Count ===")
+print(cm_final_df.to_string())
+
+print("\n=== Confusion Matrix Final - Normalized ===")
+print(cm_final_norm_df.round(4).to_string())
+
+
+# ============================================================
+# 4. Misklasifikasi kritis: weak diprediksi strong
+# ============================================================
+# Untuk classifier kekuatan password, kesalahan paling berbahaya adalah
+# password lemah (weak) yang diprediksi kuat (strong): pengguna merasa aman
+# padahal tidak. Kesalahan weak->medium hanya bergeser satu tingkat dan jauh
+# kurang berisiko. Rate di bawah dihitung pada model final dengan optimized
+# threshold (titik operasi yang sebenarnya dipakai).
+
+_w = CLASS_NAMES.index("weak")
+_m = CLASS_NAMES.index("medium")
+_s = CLASS_NAMES.index("strong")
+
+_n_weak = int(cm_final[_w].sum())
+
+print("\n=== Misklasifikasi Kritis (Actual 'weak') ===")
+print(f"Total weak (actual)        : {_n_weak:,}")
+print(f"weak -> strong (berbahaya) : {int(cm_final[_w, _s]):,} "
+      f"({cm_final_norm[_w, _s]:.2%})")
+print(f"weak -> medium (1 tingkat) : {int(cm_final[_w, _m]):,} "
+      f"({cm_final_norm[_w, _m]:.2%})")
+print(
+    "\nCatatan: weak->strong adalah error keamanan paling kritis karena "
+    "pengguna diberi tahu password lemahnya kuat. weak->medium masih konservatif."
+)
+
+print(
+    "\nCatatan: confusion matrix final ini hanya menampilkan performa model final "
+    "yang sudah dipilih melalui validation set dan threshold optimization."
+)
+--- OUTPUT (stream) ---
+============================================================
+10.2 FINAL CONFUSION MATRIX
+============================================================
+
+--- OUTPUT (display_data) ---
+<Figure size 600x500 with 1 Axes>
+--- OUTPUT (display_data) ---
+<Figure size 600x500 with 1 Axes>
+--- OUTPUT (stream) ---
+
+=== Confusion Matrix Final - Count ===
+               Predicted weak  Predicted medium  Predicted strong
+Actual weak             19409              4919              1207
+Actual medium            3083             31001              3837
+Actual strong            2306              6827             61339
+
+=== Confusion Matrix Final - Normalized ===
+               Predicted weak  Predicted medium  Predicted strong
+Actual weak            0.7601            0.1926            0.0473
+Actual medium          0.0813            0.8175            0.1012
+Actual strong          0.0327            0.0969            0.8704
+
+=== Misklasifikasi Kritis (Actual 'weak') ===
+Total weak (actual)        : 25,535
+weak -> strong (berbahaya) : 1,207 (4.73%)
+weak -> medium (1 tingkat) : 4,919 (19.26%)
+
+Catatan: weak->strong adalah error keamanan paling kritis karena pengguna diberi tahu password lemahnya kuat. weak->medium masih konservatif.
+
+Catatan: confusion matrix final ini hanya menampilkan performa model final yang sudah dipilih melalui validation set dan threshold optimization.
+
+
+===== CELL 26 (markdown) =====
+--- SOURCE ---
+### 10.3 Evaluasi Test Set Seluruh Kandidat (Pelaporan)
+
+
+===== CELL 27 (code) =====
+--- SOURCE ---
+# ============================================================
+# 10.3 EVALUASI TEST SET SELURUH KANDIDAT — PELAPORAN SAJA
+# ============================================================
+# Dijalankan SETELAH model final dikunci di 10.1, sehingga angka test
+# kandidat lain secara struktural TIDAK MUNGKIN memengaruhi seleksi.
+# Hasil di sini dipakai oleh Insight 1, 2, dan 7 sebagai pembanding.
+# ============================================================
+
+print("=" * 60)
+print("10.3 EVALUASI TEST SELURUH KANDIDAT (post-selection, pelaporan)")
+print("=" * 60)
+
+assert "final_model_name" in globals(), (
+    "Jalankan 10.1 terlebih dahulu: evaluasi kandidat pada test hanya "
+    "boleh dilakukan setelah model final terkunci."
+)
+
+_all_estimators_103 = {**estimators_no_bal, **estimators_bal}
+
+for r in all_results:
+    est = _all_estimators_103[(r["Condition"], r["Model"])]
+    y_pred = est.predict(X_test_arr)
+
+    r["Test Accuracy"]    = round(accuracy_score(y_test_arr, y_pred), 4)
+    r["Test F1-Weighted"] = round(f1_score(y_test_arr, y_pred,
+                                           average="weighted"), 4)
+    r["Test F1-Macro"]    = round(f1_score(y_test_arr, y_pred,
+                                           average="macro"), 4)
+    r["y_pred"] = y_pred
+    r["report"] = classification_report(
+        y_test_arr, y_pred,
+        target_names=CLASS_NAMES, output_dict=True, zero_division=0
+    )
+
+results_df = pd.DataFrame([
+    {k: v for k, v in r.items() if k not in ["y_pred", "report"]}
+    for r in all_results
+])
+
+print("\n=== Test Metrics Seluruh Kandidat (default prediction) ===")
+print(
+    results_df[[
+        "Model", "Condition",
+        "Val F1-Macro", "Test Accuracy", "Test F1-Macro",
+        "Test F1-Weighted", "CV Score"
+    ]]
+    .sort_values(by="Val F1-Macro", ascending=False)
+    .to_string(index=False)
+)
+
+print(
+    "\nCatatan metodologis: tabel ini dilaporkan untuk kelengkapan dan "
+    "analisis insight. Seleksi model final telah selesai di 10.1 dan "
+    "hanya menggunakan validation set."
+)
+
+--- OUTPUT (stream) ---
+============================================================
+10.3 EVALUASI TEST SELURUH KANDIDAT (post-selection, pelaporan)
+============================================================
+
+=== Test Metrics Seluruh Kandidat (default prediction) ===
+              Model         Condition  Val F1-Macro  Test Accuracy  Test F1-Macro  Test F1-Weighted  CV Score
+      Random Forest Without Balancing        0.8215         0.8512         0.8215            0.8467    0.8214
+            XGBoost Without Balancing        0.8205         0.8500         0.8205            0.8457    0.8184
+      Random Forest    With Balancing        0.8091         0.8342         0.8089            0.8362    0.8082
+            XGBoost    With Balancing        0.8082         0.8340         0.8085            0.8360    0.8035
+Logistic Regression Without Balancing        0.7779         0.8136         0.7767            0.8108    0.7816
+Logistic Regression    With Balancing        0.7707         0.7978         0.7691            0.7995    0.7714
+       SVM (Linear) Without Balancing        0.7671         0.8066         0.7650            0.8031    0.7736
+       SVM (Linear)    With Balancing        0.7649         0.7887         0.7641            0.7917    0.7688
+
+Catatan metodologis: tabel ini dilaporkan untuk kelengkapan dan analisis insight. Seleksi model final telah selesai di 10.1 dan hanya menggunakan validation set.
+
+
+===== CELL 28 (markdown) =====
+--- SOURCE ---
+### 10.4 Frontier Trade-off Keamanan vs Performa
+
+
+===== CELL 29 (code) =====
+--- SOURCE ---
+# ============================================================
+# 10.4 FRONTIER: F1-Macro vs Weak->Strong rate (X_val, model final)
+# ============================================================
+# Memetakan seluruh grid threshold ke bidang (weak->strong, F1) untuk
+# menunjukkan harga setiap level spesifikasi keamanan. Frontier ini
+# adalah dasar empiris pemilihan MAX_WEAK_TO_STRONG.
+
+if not hasattr(final_model, "predict_proba"):
+    print("Model final tanpa predict_proba — frontier tidak berlaku.")
+else:
+    proba_val_fr = final_model.predict_proba(X_val)
+    weak_mask_fr = (np.array(y_val) == 0)
+    n_weak_fr = max(int(weak_mask_fr.sum()), 1)
+
+    frontier = []
+    for t0 in np.arange(0.10, 0.55, 0.05):
+        for t1 in np.arange(0.15, 0.65, 0.05):
+            for t2 in np.arange(0.15, 0.65, 0.05):
+                th = np.array([t0, t1, t2])
+                y_pred_fr = np.argmax(proba_val_fr / th, axis=1)
+                f1m = f1_score(y_val, y_pred_fr, average="macro", zero_division=0)
+                ws  = float((y_pred_fr[weak_mask_fr] == 2).sum()) / n_weak_fr
+                frontier.append((ws, f1m, t0, t1, t2))
+
+    fr = pd.DataFrame(frontier, columns=["ws_rate", "f1_macro", "t0", "t1", "t2"])
+
+    print(f"{'Batas WS':>9} {'Best F1-Macro':>14} {'Tercapai?':>10}")
+    print("-" * 38)
+    for cap in [0.03, 0.05, 0.08, 0.10, 0.12, 0.15, 0.17, 0.20]:
+        sub = fr[fr["ws_rate"] <= cap]
+        if len(sub):
+            print(f"{cap:>8.0%} {sub['f1_macro'].max():>14.4f} {'ya':>10}")
+        else:
+            print(f"{cap:>8.0%} {'-':>14} {'TIDAK':>10}")
+
+    plt.figure(figsize=(7, 5))
+    plt.scatter(fr["ws_rate"], fr["f1_macro"], s=6, alpha=0.3)
+    plt.axvline(MAX_WEAK_TO_STRONG, color="red", ls="--", alpha=0.6,
+                label=f"Spesifikasi ({MAX_WEAK_TO_STRONG:.0%})")
+    plt.xlabel("Weak->Strong rate (validation)")
+    plt.ylabel("F1-Macro (validation)")
+    plt.title("Trade-off Spesifikasi Keamanan vs Performa")
+    plt.legend()
+    plt.grid(alpha=0.3)
+    plt.tight_layout()
+    plt.show()
+
+--- OUTPUT (stream) ---
+ Batas WS  Best F1-Macro  Tercapai?
+--------------------------------------
+      3%         0.8012         ya
+      5%         0.8111         ya
+      8%         0.8171         ya
+     10%         0.8205         ya
+     12%         0.8213         ya
+     15%         0.8222         ya
+     17%         0.8222         ya
+     20%         0.8222         ya
+
+--- OUTPUT (display_data) ---
+<Figure size 700x500 with 1 Axes>
+
+===== CELL 30 (markdown) =====
+--- SOURCE ---
+### 10.5 Karakterisasi Error Kritis Residual (weak→strong)
+
+
+===== CELL 31 (code) =====
+--- SOURCE ---
+# ============================================================
+# 10.5 KARAKTERISASI ERROR KRITIS RESIDUAL (test set)
+# ============================================================
+# Membedah password weak yang masih diprediksi strong oleh model final:
+# perbandingan profil fitur grup error vs grup benar + contoh konkret.
+# Output ini adalah bahan utama bagian Limitation/Future Work.
+
+ws_err_mask  = (y_test_arr == 0) & (y_pred_final == 2)
+weak_ok_mask = (y_test_arr == 0) & (y_pred_final == 0)
+
+X_test_df = X_test if hasattr(X_test, "columns") else pd.DataFrame(
+    X_test, columns=FEATURE_COLS)
+err_feat = X_test_df[ws_err_mask]
+ok_feat  = X_test_df[weak_ok_mask]
+
+print(f"Jumlah weak->strong (test): {int(ws_err_mask.sum()):,}\n")
+print(f"{'Fitur':<24} {'weak->strong':>14} {'weak->weak':>12}")
+print("-" * 52)
+for col in ["length", "char_variety", "entropy",
+            "in_rockyou", "rockyou_base_match", "rockyou_core_match",
+            "has_year", "max_digit_run", "ix_core_year",
+            "common_pattern", "digit_ratio", "symbol"]:
+    if col in err_feat.columns:
+        print(f"{col:<24} {err_feat[col].mean():>14.3f} "
+              f"{ok_feat[col].mean():>12.3f}")
+
+err_idx = X_test_df.index[ws_err_mask]
+print("\nContoh password weak yang diprediksi strong:")
+for pw in df_feat.loc[err_idx, "password"].head(15):
+    print(" ", repr(pw))
+
+--- OUTPUT (stream) ---
+Jumlah weak->strong (test): 1,207
+
+Fitur                      weak->strong   weak->weak
+----------------------------------------------------
+length                           10.392        7.673
+char_variety                      2.012        1.997
+entropy                           2.986        2.574
+in_rockyou                        0.017        0.560
+rockyou_base_match                0.558        0.678
+rockyou_core_match                0.582        0.692
+has_year                          0.056        0.118
+max_digit_run                     2.424        2.600
+ix_core_year                      0.047        0.083
+common_pattern                    0.180        0.125
+digit_ratio                       0.254        0.343
+symbol                            0.050        0.021
+
+Contoh password weak yang diprediksi strong:
+  'victories1'
+  'password211'
+  'stoneforge7'
+  'akatsuki@@'
+  'kleopatra66'
+  'salvatore142'
+  'hollyho0d'
+  'Underground123'
+  'trainer1234'
+  'batmanta1'
+  'i7studios'
+  'mahmud123'
+  'desperado01'
+  'q1w2e3qwe'
+  'blacksou1'
+
+
+===== CELL 32 (markdown) =====
+--- SOURCE ---
+### 10.6 Sensitivity Sweep Spesifikasi Keamanan
+
+
+===== CELL 33 (code) =====
+--- SOURCE ---
+# ============================================================
+# 10.6 SENSITIVITY SWEEP: MAX_WEAK_TO_STRONG ∈ {3%, 5%, 8%}
+# ============================================================
+# Tidak ada training ulang: memakai estimator yang sudah ada.
+# Untuk tiap nilai batas, seluruh prosedur seleksi (section 9 + 10.1)
+# diulang secara lokal, lalu dievaluasi pada test.
+#
+# Catatan metodologis: hasil resmi tetap batas 5% (sec. 10.1). Tabel
+# ini adalah analisis sensitivitas pasca-hoc untuk lampiran; evaluasi
+# test di sini bersifat pelaporan robustness, bukan dasar seleksi.
+
+sweep_rows = []
+
+for cap in [0.03, 0.05, 0.08]:
+    cand = []
+    for name in model_names:
+        r_no  = next(r for r in results_no_bal if r["Model"] == name)
+        r_bal = next(r for r in results_bal if r["Model"] == name)
+
+        if r_no["Val F1-Macro"] >= r_bal["Val F1-Macro"]:
+            mdl, cond = estimators_no_bal[("Without Balancing", name)], "Without Balancing"
+        else:
+            mdl, cond = estimators_bal[("With Balancing", name)], "With Balancing"
+
+        th, f1v, mode = optimize_thresholds(mdl, X_val, y_val, max_ws_rate=cap)
+        cand.append({"name": name, "cond": cond, "model": mdl,
+                     "th": th, "f1_val": f1v, "mode": mode})
+
+    best = max(cand, key=lambda c: c["f1_val"])
+
+    try:
+        y_pred_sw = np.argmax(
+            best["model"].predict_proba(X_test_arr) / best["th"], axis=1
+        )
+    except AttributeError:
+        y_pred_sw = best["model"].predict(X_test_arr)
+
+    _wm = (y_test_arr == 0)
+    _ws_test = float((y_pred_sw[_wm] == 2).sum()) / max(int(_wm.sum()), 1)
+
+    sweep_rows.append({
+        "Batas WS": f"{cap:.0%}",
+        "Model Final": best["name"],
+        "Condition": best["cond"],
+        "Mode": best["mode"],
+        "Val F1 Tuned": round(best["f1_val"], 4),
+        "Test F1-Macro": round(f1_score(y_test_arr, y_pred_sw,
+                                        average="macro", zero_division=0), 4),
+        "Test Accuracy": round(accuracy_score(y_test_arr, y_pred_sw), 4),
+        "Test Weak->Strong": f"{_ws_test:.2%}",
+        "Thresholds": [round(float(t), 3) for t in best["th"]],
+    })
+
+sweep_df = pd.DataFrame(sweep_rows)
+print("=== Sensitivity Sweep MAX_WEAK_TO_STRONG ===")
+print(sweep_df.to_string(index=False))
+
+--- OUTPUT (stream) ---
+=== Sensitivity Sweep MAX_WEAK_TO_STRONG ===
+Batas WS   Model Final         Condition        Mode  Val F1 Tuned  Test F1-Macro  Test Accuracy Test Weak->Strong         Thresholds
+      3%       XGBoost Without Balancing Constrained        0.8025         0.8035         0.8231             3.06% [0.15, 0.15, 0.45]
+      5% Random Forest Without Balancing Constrained        0.8111         0.8121         0.8344             4.73% [0.25, 0.25, 0.55]
+      8% Random Forest Without Balancing Constrained        0.8171         0.8172         0.8418             7.28%   [0.4, 0.35, 0.6]
+
+
+===== CELL 34 (markdown) =====
+--- SOURCE ---
+## 11. Insight
+
+===== CELL 35 (markdown) =====
+--- SOURCE ---
+### 11.1 Insight 1 — Perbandingan Metrik (Accuracy, F1-Weighted, F1-Macro)
+
+===== CELL 36 (code) =====
+--- SOURCE ---
+# INSIGHT 1: Perbandingan Metrik
+print("=" * 60)
+print("INSIGHT 1: Perbandingan Metrik Per Model")
+print("=" * 60)
+
+# Ambil nama model dari results_no_bal
+model_names = [r["Model"] for r in results_no_bal]
+
+# Metrik test untuk pelaporan akhir
+metrics = ["Test Accuracy", "Test F1-Weighted", "Test F1-Macro"]
+
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+x = np.arange(len(model_names))
+width = 0.35
+
+for i, metric in enumerate(metrics):
+    vals_no = [r[metric] for r in results_no_bal]
+    vals_bal = [r[metric] for r in results_bal]
+
+    bars1 = axes[i].bar(
+        x - width / 2,
+        vals_no,
+        width,
+        label="Without Balancing",
+        color="#FF7043",
+        alpha=0.85
+    )
+
+    bars2 = axes[i].bar(
+        x + width / 2,
+        vals_bal,
+        width,
+        label="With Balancing",
+        color="#42A5F5",
+        alpha=0.85
+    )
+
+    clean_metric_name = metric.replace("Test ", "")
+
+    axes[i].set_title(clean_metric_name, fontsize=13, fontweight="bold")
+    axes[i].set_xticks(x)
+    axes[i].set_xticklabels(
+        [m.replace(" ", "\n") for m in model_names],
+        fontsize=8
+    )
+
+    axes[i].set_ylim(0.5, 1.05)
+    axes[i].legend(fontsize=8)
+    axes[i].grid(axis="y", alpha=0.3)
+
+    for bar in list(bars1) + list(bars2):
+        axes[i].text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 0.005,
+            f"{bar.get_height():.4f}",
+            ha="center",
+            va="bottom",
+            fontsize=6.5,
+            rotation=90
+        )
+
+plt.suptitle(
+    "Insight 1: Perbandingan Model Without vs With Balancing",
+    fontsize=13,
+    fontweight="bold"
+)
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# Delta performa: With Balancing - Without Balancing
+# ============================================================
+
+print("\nDelta Performa (With Balancing - Without Balancing):")
+print(f"{'Model':<22} {'dAccuracy':>10} {'dF1-Macro':>12} {'dF1-Weighted':>14}")
+print("-" * 62)
+
+for r_no, r_bal in zip(results_no_bal, results_bal):
+    da = r_bal["Test Accuracy"] - r_no["Test Accuracy"]
+    df1_macro = r_bal["Test F1-Macro"] - r_no["Test F1-Macro"]
+    df1_weighted = r_bal["Test F1-Weighted"] - r_no["Test F1-Weighted"]
+
+    print(
+        f"{r_no['Model']:<22} "
+        f"{'+' if da >= 0 else ''}{da:>9.4f} "
+        f"{'+' if df1_macro >= 0 else ''}{df1_macro:>11.4f} "
+        f"{'+' if df1_weighted >= 0 else ''}{df1_weighted:>13.4f}"
+    )
+--- OUTPUT (stream) ---
+============================================================
+INSIGHT 1: Perbandingan Metrik Per Model
+============================================================
+
+--- OUTPUT (display_data) ---
+<Figure size 1800x500 with 3 Axes>
+--- OUTPUT (stream) ---
+
+Delta Performa (With Balancing - Without Balancing):
+Model                   dAccuracy    dF1-Macro   dF1-Weighted
+--------------------------------------------------------------
+Logistic Regression      -0.0158     -0.0076       -0.0113
+Random Forest            -0.0170     -0.0126       -0.0105
+SVM (Linear)             -0.0179     -0.0009       -0.0114
+XGBoost                  -0.0160     -0.0120       -0.0097
+
+
+===== CELL 37 (markdown) =====
+--- SOURCE ---
+### 11.2 Insight 2 — Per-Class Performance
+
+===== CELL 38 (code) =====
+--- SOURCE ---
+# INSIGHT 2: Per-Class Performance
+print("=" * 60)
+print("INSIGHT 2: Per-Class Performance")
+print("=" * 60)
+
+
+def plot_per_class_performance(results, condition_label):
+    """
+    Visualisasi precision, recall, dan F1-score per kelas
+    untuk setiap model pada satu kondisi eksperimen.
+    """
+
+    n_models = len(results)
+    n_rows = (n_models + 1) // 2
+
+    fig, axes = plt.subplots(
+        n_rows,
+        2,
+        figsize=(14, 5 * n_rows)
+    )
+
+    axes_flat = np.array(axes).reshape(-1)
+
+    for idx, r in enumerate(results):
+        report = r["report"]
+
+        per_class = {
+            cls: {
+                "Precision": report[cls]["precision"],
+                "Recall": report[cls]["recall"],
+                "F1-Score": report[cls]["f1-score"]
+            }
+            for cls in CLASS_NAMES
+        }
+
+        per_class_df = pd.DataFrame(per_class).T
+
+        per_class_df.plot(
+            kind="bar",
+            ax=axes_flat[idx],
+            colormap="Set2",
+            edgecolor="white",
+            width=0.7
+        )
+
+        axes_flat[idx].set_title(
+            f"{r['Model']} [{condition_label}]",
+            fontweight="bold"
+        )
+
+        axes_flat[idx].set_ylim(0, 1.15)
+        axes_flat[idx].set_xticklabels(CLASS_NAMES, rotation=0)
+        axes_flat[idx].set_ylabel("Score")
+        axes_flat[idx].legend(fontsize=9)
+        axes_flat[idx].grid(axis="y", alpha=0.3)
+
+        for container in axes_flat[idx].containers:
+            axes_flat[idx].bar_label(
+                container,
+                fmt="%.3f",
+                fontsize=7,
+                padding=2
+            )
+
+    # Sembunyikan subplot kosong jika jumlah model ganjil
+    for idx in range(n_models, len(axes_flat)):
+        axes_flat[idx].set_visible(False)
+
+    plt.suptitle(
+        f"Insight 2: Per-Class Performance ({condition_label})",
+        fontsize=13,
+        fontweight="bold"
+    )
+
+    plt.tight_layout()
+    plt.show()
+
+
+def print_class_analysis(results, condition_label, target_class="medium"):
+    """
+    Menampilkan precision, recall, dan F1-score untuk kelas tertentu.
+    Default: kelas medium.
+    """
+
+    print(f"\nAnalisis kelas '{target_class}' ({condition_label}):")
+    print(f"{'Model':<22} {'Precision':>10} {'Recall':>10} {'F1':>10}")
+    print("-" * 54)
+
+    for r in results:
+        rpt = r["report"][target_class]
+
+        print(
+            f"{r['Model']:<22} "
+            f"{rpt['precision']:>10.4f} "
+            f"{rpt['recall']:>10.4f} "
+            f"{rpt['f1-score']:>10.4f}"
+        )
+
+
+# ============================================================
+# Per-Class Performance: With Balancing
+# ============================================================
+
+plot_per_class_performance(
+    results=results_bal,
+    condition_label="With Balancing"
+)
+
+print_class_analysis(
+    results=results_bal,
+    condition_label="With Balancing",
+    target_class="medium"
+)
+
+
+# ============================================================
+# Per-Class Performance: Without Balancing
+# ============================================================
+
+plot_per_class_performance(
+    results=results_no_bal,
+    condition_label="Without Balancing"
+)
+
+print_class_analysis(
+    results=results_no_bal,
+    condition_label="Without Balancing",
+    target_class="medium"
+)
+--- OUTPUT (stream) ---
+============================================================
+INSIGHT 2: Per-Class Performance
+============================================================
+
+--- OUTPUT (display_data) ---
+<Figure size 1400x1000 with 4 Axes>
+--- OUTPUT (stream) ---
+
+Analisis kelas 'medium' (With Balancing):
+Model                   Precision     Recall         F1
+------------------------------------------------------
+Logistic Regression        0.6886     0.7020     0.6952
+Random Forest              0.7894     0.7690     0.7791
+SVM (Linear)               0.6602     0.7308     0.6937
+XGBoost                    0.7908     0.7656     0.7780
+
+--- OUTPUT (display_data) ---
+<Figure size 1400x1000 with 4 Axes>
+--- OUTPUT (stream) ---
+
+Analisis kelas 'medium' (Without Balancing):
+Model                   Precision     Recall         F1
+------------------------------------------------------
+Logistic Regression        0.7202     0.7232     0.7217
+Random Forest              0.8551     0.7229     0.7835
+SVM (Linear)               0.6998     0.7310     0.7151
+XGBoost                    0.8473     0.7264     0.7822
+
+
+===== CELL 39 (markdown) =====
+--- SOURCE ---
+### 11.3 Insight 3 — Training Time Comparison
+
+===== CELL 40 (code) =====
+--- SOURCE ---
+# ── INSIGHT 3: Training Time Comparison ──────────────────────────────────────
+print("=" * 60)
+print("INSIGHT 3: Training Time Comparison")
+print("=" * 60)
+
+# Pastikan urutan model konsisten
+model_names = [r["Model"] for r in results_no_bal]
+
+times_no = [r["Training Time"] for r in results_no_bal]
+times_bal = [r["Training Time"] for r in results_bal]
+
+fig, ax = plt.subplots(figsize=(max(12, len(model_names) * 1.8), 5))
+
+x = np.arange(len(model_names))
+width = 0.35
+
+bars1 = ax.bar(
+    x - width / 2,
+    times_no,
+    width,
+    label="Without Balancing",
+    color="#FF7043",
+    alpha=0.85
+)
+
+bars2 = ax.bar(
+    x + width / 2,
+    times_bal,
+    width,
+    label="With Balancing",
+    color="#42A5F5",
+    alpha=0.85
+)
+
+ax.set_title(
+    "Insight 3: Training Time per Model",
+    fontsize=13,
+    fontweight="bold"
+)
+
+ax.set_xticks(x)
+ax.set_xticklabels(
+    model_names,
+    fontsize=9,
+    rotation=15,
+    ha="right"
+)
+
+ax.set_ylabel("Time (seconds)")
+ax.legend()
+ax.grid(axis="y", alpha=0.3)
+
+for bar in list(bars1) + list(bars2):
+    ax.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height() + 0.5,
+        f"{bar.get_height():.1f}s",
+        ha="center",
+        fontsize=8
+    )
+
+plt.tight_layout()
+plt.show()
+
+
+print("\nTraining Time Summary:")
+print(f"{'Model':<22} {'Without (s)':>12} {'With (s)':>12} {'Delta':>12}")
+print("-" * 62)
+
+for i, name in enumerate(model_names):
+    delta = times_bal[i] - times_no[i]
+
+    print(
+        f"{name:<22} "
+        f"{times_no[i]:>12.2f} "
+        f"{times_bal[i]:>12.2f} "
+        f"{'+' if delta >= 0 else ''}{delta:>11.2f}s"
+    )
+
+print("\nCatatan: Delta = waktu training With Balancing - Without Balancing.")
+--- OUTPUT (stream) ---
+============================================================
+INSIGHT 3: Training Time Comparison
+============================================================
+
+--- OUTPUT (display_data) ---
+<Figure size 1200x500 with 1 Axes>
+--- OUTPUT (stream) ---
+
+Training Time Summary:
+Model                   Without (s)     With (s)        Delta
+--------------------------------------------------------------
+Logistic Regression           73.28        41.64      -31.64s
+Random Forest                706.05       208.89     -497.16s
+SVM (Linear)               12008.69      4495.58    -7513.11s
+XGBoost                      176.55       122.60      -53.95s
+
+Catatan: Delta = waktu training With Balancing - Without Balancing.
+
+
+===== CELL 41 (markdown) =====
+--- SOURCE ---
+### 11.4 Insight 4 — Feature Importance Model Final
+
+===== CELL 42 (code) =====
+--- SOURCE ---
+# ── FINAL MODEL FEATURE IMPORTANCE ───────────────────────────────────────────
+print("=" * 60)
+print("INSIGHT 4: FEATURE IMPORTANCE MODEL FINAL")
+print("=" * 60)
+
+
+def get_clf(model):
+    """
+    Mengambil classifier utama dari Pipeline.
+    Jika model berbentuk Pipeline/ImbPipeline, ambil step 'clf'.
+    Jika bukan pipeline, kembalikan model apa adanya.
+    """
+    if hasattr(model, "named_steps") and "clf" in model.named_steps:
+        return model.named_steps["clf"]
+    return model
+
+
+def normalize_importance(importance):
+    """
+    Normalisasi nilai importance agar totalnya = 1.
+    """
+    importance = np.asarray(importance, dtype=float)
+    total = importance.sum()
+
+    if total == 0:
+        return importance
+
+    return importance / total
+
+
+def get_final_feature_importance(model, model_name, X_eval, y_eval, feature_cols):
+    """
+    Mengambil feature importance dari model final.
+
+    Prioritas:
+    1. feature_importances_ untuk Random Forest / XGBoost
+    2. coef_ untuk Logistic Regression
+    3. coef_ dari Calibrated LinearSVC jika tersedia
+    4. permutation_importance sebagai fallback
+    """
+
+    clf = get_clf(model)
+
+    # --------------------------------------------------------
+    # Tree-based model: Random Forest / XGBoost
+    # --------------------------------------------------------
+    if hasattr(clf, "feature_importances_"):
+        print(f"Feature importance diambil dari attribute feature_importances_ ({model_name}).")
+        importance = clf.feature_importances_
+        return normalize_importance(importance), "feature_importances_"
+
+    # --------------------------------------------------------
+    # Linear model: Logistic Regression
+    # --------------------------------------------------------
+    if hasattr(clf, "coef_"):
+        print(f"Feature importance diambil dari nilai absolut koefisien ({model_name}).")
+        importance = np.abs(clf.coef_).mean(axis=0)
+        return normalize_importance(importance), "coef_"
+
+    # --------------------------------------------------------
+    # Calibrated LinearSVC
+    # --------------------------------------------------------
+    if hasattr(clf, "calibrated_classifiers_"):
+        coef_list = []
+
+        for calibrated_clf in clf.calibrated_classifiers_:
+            if hasattr(calibrated_clf, "estimator") and hasattr(calibrated_clf.estimator, "coef_"):
+                coef_list.append(calibrated_clf.estimator.coef_)
+
+            elif hasattr(calibrated_clf, "base_estimator") and hasattr(calibrated_clf.base_estimator, "coef_"):
+                coef_list.append(calibrated_clf.base_estimator.coef_)
+
+        if len(coef_list) > 0:
+            print(f"Feature importance diambil dari koefisien Calibrated LinearSVC ({model_name}).")
+
+            importance = np.mean(
+                [np.abs(coef).mean(axis=0) for coef in coef_list],
+                axis=0
+            )
+
+            return normalize_importance(importance), "calibrated_coef_"
+
+    # --------------------------------------------------------
+    # Fallback: permutation importance
+    # --------------------------------------------------------
+    print(f"Model {model_name} tidak memiliki feature_importance/coef_ langsung.")
+    print("Menggunakan permutation_importance sebagai fallback.")
+
+    perm = permutation_importance(
+        model,
+        X_eval,
+        y_eval,
+        scoring="f1_macro",
+        n_repeats=5,
+        random_state=RANDOM_STATE,
+        n_jobs=1
+    )
+
+    importance = np.abs(perm.importances_mean)
+    return normalize_importance(importance), "permutation_importance"
+
+
+# ============================================================
+# Hitung feature importance model final
+# ============================================================
+
+# AUDIT FIX: fallback permutation_importance dihitung pada VALIDATION set,
+# bukan test set — analisis interpretasi tidak boleh menambah pemakaian test.
+X_imp_eval = X_val.values if hasattr(X_val, "values") else np.array(X_val)
+y_imp_eval = np.array(y_val)
+
+final_importance, importance_method = get_final_feature_importance(
+    model=final_model,
+    model_name=final_model_name,
+    X_eval=X_imp_eval,
+    y_eval=y_imp_eval,
+    feature_cols=FEATURE_COLS
+)
+
+# Validasi jumlah fitur
+if len(final_importance) != len(FEATURE_COLS):
+    raise ValueError(
+        f"Jumlah importance ({len(final_importance)}) tidak sama "
+        f"dengan jumlah FEATURE_COLS ({len(FEATURE_COLS)})."
+    )
+
+final_fi_df = pd.DataFrame({
+    "Feature": FEATURE_COLS,
+    "Importance": final_importance
+})
+
+final_fi_df["Rank"] = final_fi_df["Importance"].rank(
+    ascending=False,
+    method="dense"
+).astype(int)
+
+final_fi_df = final_fi_df.sort_values(
+    by="Importance",
+    ascending=False
+).reset_index(drop=True)
+
+print("\nModel final:")
+print(f"Model       : {final_model_name}")
+print(f"Condition   : {final_condition}")
+print(f"Method      : {importance_method}")
+
+print("\nTop-10 Feature Importance Model Final:")
+print(
+    final_fi_df.head(10).to_string(index=False)
+)
+
+
+# ============================================================
+# Visualisasi Top-10 Feature Importance Model Final
+# ============================================================
+
+top_n = 10
+top_features = final_fi_df.head(top_n).sort_values(
+    by="Importance",
+    ascending=True
+)
+
+plt.figure(figsize=(9, 6))
+
+bars = plt.barh(
+    top_features["Feature"],
+    top_features["Importance"],
+    alpha=0.85
+)
+
+plt.title(
+    f"Top-{top_n} Feature Importance Model Final\n"
+    f"{final_model_name} [{final_condition}]",
+    fontsize=12,
+    fontweight="bold"
+)
+
+plt.xlabel("Importance Score (Normalized)")
+plt.ylabel("Feature")
+plt.grid(axis="x", alpha=0.3)
+
+for bar in bars:
+    width = bar.get_width()
+
+    plt.text(
+        width + 0.001,
+        bar.get_y() + bar.get_height() / 2,
+        f"{width:.4f}",
+        va="center",
+        fontsize=8
+    )
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# Simpan ringkasan feature importance jika diperlukan
+# ============================================================
+
+print("\nRingkasan interpretasi:")
+print(
+    "Feature importance ini dihitung dari model final yang dipilih berdasarkan "
+    "Validation F1-Macro setelah threshold optimization. Dengan demikian, "
+    "fitur yang ditampilkan merepresentasikan kontribusi fitur pada model "
+    "yang digunakan sebagai benchmark akhir sistem analisis password."
+)
+--- OUTPUT (stream) ---
+============================================================
+INSIGHT 4: FEATURE IMPORTANCE MODEL FINAL
+============================================================
+Feature importance diambil dari attribute feature_importances_ (Random Forest).
+
+Model final:
+Model       : Random Forest
+Condition   : Without Balancing
+Method      : feature_importances_
+
+Top-10 Feature Importance Model Final:
+               Feature  Importance  Rank
+                length    0.358102     1
+     ix_length_entropy    0.191838     2
+            in_rockyou    0.097823     3
+    rockyou_core_match    0.082237     4
+    rockyou_base_match    0.043492     5
+          unique_chars    0.034385     6
+     ix_entropy_unique    0.029590     7
+ix_length_unique_ratio    0.028325     8
+           digit_ratio    0.022894     9
+         max_digit_run    0.019733    10
+
+--- OUTPUT (display_data) ---
+<Figure size 900x600 with 1 Axes>
+--- OUTPUT (stream) ---
+
+Ringkasan interpretasi:
+Feature importance ini dihitung dari model final yang dipilih berdasarkan Validation F1-Macro setelah threshold optimization. Dengan demikian, fitur yang ditampilkan merepresentasikan kontribusi fitur pada model yang digunakan sebagai benchmark akhir sistem analisis password.
+
+
+===== CELL 43 (markdown) =====
+--- SOURCE ---
+### 11.5 Insight 5 — Waktu Inferensi per Model
+
+===== CELL 44 (code) =====
+--- SOURCE ---
+# ============================================================
+# INSIGHT 5: WAKTU INFERENSI PER MODEL
+# ============================================================
+
+N_INFER = 1000
+np.random.seed(RANDOM_STATE)
+_idx = np.random.choice(len(X_test), min(N_INFER, len(X_test)), replace=False)
+X_inf     = X_test.iloc[_idx] if hasattr(X_test, "iloc") else X_test[_idx]
+X_inf_arr = X_inf.values if hasattr(X_inf, "values") else X_inf
+
+all_estimators = {**estimators_no_bal, **estimators_bal}
+infer_rows = []
+
+for r in all_results:
+    _m = all_estimators[(r["Condition"], r["Model"])]
+    _m.predict(X_inf_arr[:10])
+    t0 = time.perf_counter()
+    for _ in range(5):
+        _m.predict(X_inf_arr)
+    elapsed  = (time.perf_counter() - t0) / 5
+    ms_per   = (elapsed / N_INFER) * 1000
+    infer_rows.append({
+        "Label": f"{r['Model']}\n[{r['Condition'][:7]}]",
+        "Model": r["Model"],
+        "Condition": r["Condition"],
+        "ms_per_sample": round(ms_per, 4)
+    })
+    print(f"{r['Model']:22} [{r['Condition'][:15]}]: {ms_per:.4f} ms/sampel")
+
+infer_df = pd.DataFrame(infer_rows)
+fig, ax  = plt.subplots(figsize=(12, 5))
+colors   = ["#90A4AE" if r["Condition"] == "Without Balancing" else "#42A5F5"
+            for r in infer_rows]
+bars = ax.bar(infer_df["Label"], infer_df["ms_per_sample"], color=colors, alpha=0.85)
+ax.set_title("Waktu Inferensi per Model (ms per sampel)", fontweight="bold")
+ax.set_ylabel("ms / sampel")
+ax.grid(axis="y", alpha=0.3)
+for bar in bars:
+    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.00005,
+            f"{bar.get_height():.4f}", ha="center", fontsize=8)
+from matplotlib.patches import Patch
+ax.legend(handles=[
+    Patch(color="#90A4AE", label="Without Balancing"),
+    Patch(color="#42A5F5", label="With Balancing")
+])
+plt.tight_layout()
+plt.show()
+
+--- OUTPUT (stream) ---
+Logistic Regression    [Without Balanci]: 0.0002 ms/sampel
+Random Forest          [Without Balanci]: 0.0428 ms/sampel
+SVM (Linear)           [Without Balanci]: 0.0023 ms/sampel
+XGBoost                [Without Balanci]: 0.0017 ms/sampel
+Logistic Regression    [With Balancing]: 0.0002 ms/sampel
+Random Forest          [With Balancing]: 0.0493 ms/sampel
+SVM (Linear)           [With Balancing]: 0.0022 ms/sampel
+XGBoost                [With Balancing]: 0.0019 ms/sampel
+
+--- OUTPUT (display_data) ---
+<Figure size 1200x500 with 1 Axes>
+
+===== CELL 45 (markdown) =====
+--- SOURCE ---
+### 11.6 Insight 6 — SHAP Explainability
+
+===== CELL 46 (code) =====
+--- SOURCE ---
+# ============================================================
+# INSIGHT 6: SHAP EXPLAINABILITY — Final Model
+# ============================================================
+
+# (shap diimpor di cell 1 — fail-fast saat Run All)
+
+_clf_shap   = get_clf(final_model)
+_model_type = type(_clf_shap).__name__
+
+print(f"Model untuk SHAP: {final_model_name} ({final_condition}) - {_model_type}")
+
+N_SHAP = 500
+np.random.seed(RANDOM_STATE)
+
+_si = np.random.choice(
+    len(X_test),
+    min(N_SHAP, len(X_test)),
+    replace=False
+)
+
+X_shap = X_test.iloc[_si] if hasattr(X_test, "iloc") else X_test[_si]
+
+# Pastikan data SHAP berbentuk array
+_X_raw = X_shap.values if hasattr(X_shap, "values") else X_shap
+
+
+# ============================================================
+# 1. Membuat explainer sesuai jenis model
+# ============================================================
+
+if _model_type in ("RandomForestClassifier", "XGBClassifier"):
+    explainer = shap.TreeExplainer(_clf_shap)
+    _X_shap_arr = _X_raw
+    shap_vals = explainer.shap_values(_X_shap_arr)
+
+elif _model_type == "LogisticRegression":
+    if hasattr(final_model, "named_steps") and "scaler" in final_model.named_steps:
+        _X_shap_arr = final_model.named_steps["scaler"].transform(_X_raw)
+    else:
+        _X_shap_arr = _X_raw
+
+    explainer = shap.LinearExplainer(_clf_shap, _X_shap_arr)
+    shap_vals = explainer.shap_values(_X_shap_arr)
+
+else:
+    print("KernelExplainer digunakan karena model bukan tree/linear. Proses bisa lebih lambat...")
+
+    _X_shap_arr = _X_raw
+    _bg = shap.sample(_X_shap_arr, min(50, len(_X_shap_arr)))
+
+    explainer = shap.KernelExplainer(final_model.predict_proba, _bg)
+    shap_vals = explainer.shap_values(_X_shap_arr)
+
+
+# ============================================================
+# 2. Menormalkan format SHAP values
+# ============================================================
+# Kemungkinan format SHAP:
+# - list: [kelas_0, kelas_1, kelas_2]
+# - ndarray 3D: (n_samples, n_features, n_classes)
+# - ndarray 2D: (n_samples, n_features)
+
+if isinstance(shap_vals, list):
+    shap_vals_list = shap_vals
+
+elif isinstance(shap_vals, np.ndarray) and shap_vals.ndim == 3:
+    # Format baru SHAP: samples x features x classes
+    shap_vals_list = [
+        shap_vals[:, :, i] for i in range(shap_vals.shape[2])
+    ]
+
+elif isinstance(shap_vals, np.ndarray) and shap_vals.ndim == 2:
+    # Biasanya binary/single-output
+    shap_vals_list = [shap_vals]
+
+else:
+    raise ValueError(f"Format shap_vals tidak dikenali: {type(shap_vals)}, shape={getattr(shap_vals, 'shape', None)}")
+
+
+# ============================================================
+# 3. Bar plot per kelas
+#    Tidak memakai ax karena shap.summary_plot sering error
+# ============================================================
+
+n_classes_to_plot = min(len(CLASS_NAMES), len(shap_vals_list))
+
+for ci in range(n_classes_to_plot):
+    cls_name = CLASS_NAMES[ci]
+    sv = shap_vals_list[ci]
+
+    plt.figure(figsize=(8, 5))
+    shap.summary_plot(
+        sv,
+        _X_shap_arr,
+        feature_names=FEATURE_COLS,
+        plot_type="bar",
+        show=False
+    )
+    plt.title(f"SHAP Feature Importance - kelas '{cls_name}'", fontweight="bold")
+    plt.tight_layout()
+    plt.show()
+
+
+# ============================================================
+# 4. Beeswarm untuk kelas strong
+# ============================================================
+
+# Ambil indeks kelas strong jika ada
+if "strong" in CLASS_NAMES:
+    strong_idx = list(CLASS_NAMES).index("strong")
+else:
+    strong_idx = min(2, len(shap_vals_list) - 1)
+
+sv_strong = shap_vals_list[strong_idx]
+
+plt.figure(figsize=(10, 6))
+shap.summary_plot(
+    sv_strong,
+    _X_shap_arr,
+    feature_names=FEATURE_COLS,
+    show=False
+)
+plt.title("SHAP Beeswarm - kelas strong", fontweight="bold")
+plt.tight_layout()
+plt.show()
+--- OUTPUT (stream) ---
+Model untuk SHAP: Random Forest (Without Balancing) - RandomForestClassifier
+
+--- OUTPUT (display_data) ---
+<Figure size 800x950 with 1 Axes>
+--- OUTPUT (display_data) ---
+<Figure size 800x950 with 1 Axes>
+--- OUTPUT (display_data) ---
+<Figure size 800x950 with 1 Axes>
+--- OUTPUT (display_data) ---
+<Figure size 800x950 with 2 Axes>
+
+===== CELL 47 (markdown) =====
+--- SOURCE ---
+### 11.7 Insight 7 — Ringkasan Akhir
+
+===== CELL 48 (code) =====
+--- SOURCE ---
+# ── INSIGHT 7: Ringkasan Akhir ───────────────────────────────────────────────
+print("=" * 60)
+print("INSIGHT 7: Ringkasan Akhir")
+print("=" * 60)
+
+# ============================================================
+# 1. Ringkasan perbandingan setiap model:
+#    Without Balancing vs With Balancing
+# ============================================================
+
+summary_rows = []
+
+for r_no, r_bal in zip(results_no_bal, results_bal):
+
+    # Kondisi terbaik per model dipilih berdasarkan Validation F1-Macro,
+    # bukan berdasarkan test set.
+    if r_no["Val F1-Macro"] >= r_bal["Val F1-Macro"]:
+        selected = r_no
+        selected_cond = "Without Balancing"
+    else:
+        selected = r_bal
+        selected_cond = "With Balancing"
+
+    summary_rows.append({
+        "Model": selected["Model"],
+
+        # Metrik pembanding antar kondisi
+        "Test Acc (No Bal)": r_no["Test Accuracy"],
+        "Test Acc (Bal)": r_bal["Test Accuracy"],
+
+        "Test F1 (No Bal)": r_no["Test F1-Macro"],
+        "Test F1 (Bal)": r_bal["Test F1-Macro"],
+
+        "Val F1 (No Bal)": r_no["Val F1-Macro"],
+        "Val F1 (Bal)": r_bal["Val F1-Macro"],
+
+        "CV Score (No Bal)": r_no["CV Score"],
+        "CV Score (Bal)": r_bal["CV Score"],
+
+        # Metrik dari kondisi yang dipilih
+        "Selected Test Accuracy": selected["Test Accuracy"],
+        "Selected Test F1-Macro": selected["Test F1-Macro"],
+        "Selected Val F1-Macro": selected["Val F1-Macro"],
+        "Selected CV Score": selected["CV Score"],
+        "Selected Condition": selected_cond,
+
+        "Time No Bal (s)": r_no["Training Time"],
+        "Time Bal (s)": r_bal["Training Time"],
+    })
+
+summary_df = pd.DataFrame(summary_rows)
+
+print("\n=== Ringkasan Model Terbaik per Algoritma Berdasarkan Validation F1-Macro ===")
+print(
+    summary_df[
+        [
+            "Model",
+            "Selected Condition",
+            "Selected Val F1-Macro",
+            "Selected Test Accuracy",
+            "Selected Test F1-Macro",
+            "Selected CV Score"
+        ]
+    ]
+    .sort_values(by="Selected Val F1-Macro", ascending=False)
+    .to_string(index=False)
+)
+
+
+# ============================================================
+# 2. Model terbaik sebelum threshold optimization
+# ============================================================
+
+best_row_eval = summary_df.loc[
+    summary_df["Selected Val F1-Macro"].idxmax()
+]
+
+print("\n=== Best Model Sebelum Threshold Optimization ===")
+print(f"Model              : {best_row_eval['Model']}")
+print(f"Condition          : {best_row_eval['Selected Condition']}")
+print(f"Validation F1-Macro: {best_row_eval['Selected Val F1-Macro']:.4f}")
+print(f"Test F1-Macro      : {best_row_eval['Selected Test F1-Macro']:.4f}")
+print(f"Test Accuracy      : {best_row_eval['Selected Test Accuracy']:.4f}")
+
+
+# ============================================================
+# 3. Ringkasan model final setelah threshold optimization
+#    Bagian ini membutuhkan variabel dari Final Evaluation:
+#    final_model_name, final_condition, final_thresholds,
+#    final_acc, final_f1_macro, final_f1_weighted, y_pred_final
+# ============================================================
+
+print("\n=== Model Final Setelah Threshold Optimization ===")
+print(f"Model              : {final_model_name}")
+print(f"Condition          : {final_condition}")
+print(f"Thresholds         : {final_thresholds}")
+print(f"Test Accuracy      : {final_acc:.4f}")
+print(f"Test F1-Macro      : {final_f1_macro:.4f}")
+print(f"Test F1-Weighted   : {final_f1_weighted:.4f}")
+
+
+# ============================================================
+# 4. Evaluasi final pada test set untuk semua kandidat model
+#    Ini masih menggunakan prediksi default setiap model.
+# ============================================================
+
+print("\n=== Evaluasi Semua Kandidat Model pada Test Set Default ===")
+
+final_eval_rows = []
+
+for r in all_results:
+    rpt = r["report"]
+
+    final_eval_rows.append({
+        "Model": r["Model"],
+        "Condition": r["Condition"],
+        "Test Accuracy": r["Test Accuracy"],
+        "Precision Macro": round(rpt["macro avg"]["precision"], 4),
+        "Recall Macro": round(rpt["macro avg"]["recall"], 4),
+        "F1 Macro": r["Test F1-Macro"],
+        "F1 Weighted": r["Test F1-Weighted"],
+        "Val F1-Macro": r["Val F1-Macro"],
+        "CV Score": r["CV Score"],
+        "Training Time": r["Training Time"]
+    })
+
+final_eval_df = pd.DataFrame(final_eval_rows)
+
+print(
+    final_eval_df
+    .sort_values(by="Val F1-Macro", ascending=False)
+    .to_string(index=False)
+)
+
+
+# ============================================================
+# 5. Evaluasi khusus model final setelah threshold optimization
+# ============================================================
+
+print("\n=== Evaluasi Khusus Model Final pada Test Set ===")
+
+# final_report_dict sudah dihitung di 10.1 (y_test & y_pred_final tidak
+# berubah), jadi dipakai ulang tanpa menghitung classification_report lagi.
+
+final_model_eval_df = pd.DataFrame([{
+    "Model": final_model_name,
+    "Condition": final_condition,
+    "Prediction Mode": "Optimized Threshold",
+    "Test Accuracy": round(final_acc, 4),
+    "Precision Macro": round(final_report_dict["macro avg"]["precision"], 4),
+    "Recall Macro": round(final_report_dict["macro avg"]["recall"], 4),
+    "F1 Macro": round(final_f1_macro, 4),
+    "F1 Weighted": round(final_f1_weighted, 4),
+    "Thresholds": [round(float(t), 3) for t in final_thresholds]
+}])
+
+print(final_model_eval_df.to_string(index=False))
+
+
+# ============================================================
+# 6. Perbandingan dengan baseline majority-class
+# ============================================================
+# Baseline = classifier naif yang selalu menebak kelas mayoritas pada data
+# training. Ini lantai acuan: model yang berguna harus mengunggulinya jelas.
+# Dihitung langsung di sini agar reproducible, bukan angka hardcoded.
+
+majority_class = pd.Series(y_train_main).value_counts().idxmax()
+y_baseline     = np.full(len(y_test), majority_class)
+
+baseline_acc = accuracy_score(y_test, y_baseline)
+baseline_f1  = f1_score(y_test, y_baseline, average="macro", zero_division=0)
+
+print("\n=== Perbandingan dengan Baseline (Majority-Class) ===")
+print(f"Kelas mayoritas    : {LABEL_MAP.get(majority_class, majority_class)}")
+print(f"Baseline Accuracy  : {baseline_acc:.4f}")
+print(f"Final Accuracy     : {final_acc:.4f}")
+print(f"Delta Accuracy     : {final_acc - baseline_acc:+.4f}")
+
+print(f"\nBaseline F1-Macro  : {baseline_f1:.4f}")
+print(f"Final F1-Macro     : {final_f1_macro:.4f}")
+print(f"Delta F1-Macro     : {final_f1_macro - baseline_f1:+.4f}")
+
+
+# ============================================================
+# 7. Kesimpulan otomatis
+# ============================================================
+
+print("\n=== Kesimpulan Ringkas ===")
+print(
+    f"Model final yang dipilih adalah {final_model_name} "
+    f"dengan kondisi {final_condition}. "
+    f"Model ini dipilih berdasarkan performa validation set dan threshold optimization, "
+    f"kemudian dievaluasi pada test set dengan hasil Accuracy {final_acc:.4f} "
+    f"dan F1-Macro {final_f1_macro:.4f}."
+)
+
+print(
+    "\nCatatan metodologis: pemilihan model dilakukan menggunakan validation set, "
+    "sedangkan test set digunakan untuk evaluasi akhir. Dengan demikian, hasil test set "
+    "tidak digunakan sebagai dasar utama pemilihan model."
+)
+--- OUTPUT (stream) ---
+============================================================
+INSIGHT 7: Ringkasan Akhir
+============================================================
+
+=== Ringkasan Model Terbaik per Algoritma Berdasarkan Validation F1-Macro ===
+              Model Selected Condition  Selected Val F1-Macro  Selected Test Accuracy  Selected Test F1-Macro  Selected CV Score
+      Random Forest  Without Balancing                 0.8215                  0.8512                  0.8215             0.8214
+            XGBoost  Without Balancing                 0.8205                  0.8500                  0.8205             0.8184
+Logistic Regression  Without Balancing                 0.7779                  0.8136                  0.7767             0.7816
+       SVM (Linear)  Without Balancing                 0.7671                  0.8066                  0.7650             0.7736
+
+=== Best Model Sebelum Threshold Optimization ===
+Model              : Random Forest
+Condition          : Without Balancing
+Validation F1-Macro: 0.8215
+Test F1-Macro      : 0.8215
+Test Accuracy      : 0.8512
+
+=== Model Final Setelah Threshold Optimization ===
+Model              : Random Forest
+Condition          : Without Balancing
+Thresholds         : [0.25 0.25 0.55]
+Test Accuracy      : 0.8344
+Test F1-Macro      : 0.8121
+Test F1-Weighted   : 0.8364
+
+=== Evaluasi Semua Kandidat Model pada Test Set Default ===
+              Model         Condition  Test Accuracy  Precision Macro  Recall Macro  F1 Macro  F1 Weighted  Val F1-Macro  CV Score  Training Time
+      Random Forest Without Balancing         0.8512           0.8491        0.8032    0.8215       0.8467        0.8215    0.8214         706.05
+            XGBoost Without Balancing         0.8500           0.8469        0.8027    0.8205       0.8457        0.8205    0.8184         176.55
+      Random Forest    With Balancing         0.8342           0.8017        0.8197    0.8089       0.8362        0.8091    0.8082         208.89
+            XGBoost    With Balancing         0.8340           0.8015        0.8193    0.8085       0.8360        0.8082    0.8035         122.60
+Logistic Regression Without Balancing         0.8136           0.7920        0.7659    0.7767       0.8108        0.7779    0.7816          73.28
+Logistic Regression    With Balancing         0.7978           0.7636        0.7756    0.7691       0.7995        0.7707    0.7714          41.64
+       SVM (Linear) Without Balancing         0.8066           0.7864        0.7526    0.7650       0.8031        0.7671    0.7736       12008.69
+       SVM (Linear)    With Balancing         0.7887           0.7598        0.7705    0.7641       0.7917        0.7649    0.7688        4495.58
+
+=== Evaluasi Khusus Model Final pada Test Set ===
+        Model         Condition     Prediction Mode  Test Accuracy  Precision Macro  Recall Macro  F1 Macro  F1 Weighted         Thresholds
+Random Forest Without Balancing Optimized Threshold         0.8344           0.8106         0.816    0.8121       0.8364 [0.25, 0.25, 0.55]
+
+=== Perbandingan dengan Baseline (Majority-Class) ===
+Kelas mayoritas    : strong
+Baseline Accuracy  : 0.5262
+Final Accuracy     : 0.8344
+Delta Accuracy     : +0.3082
+
+Baseline F1-Macro  : 0.2298
+Final F1-Macro     : 0.8121
+Delta F1-Macro     : +0.5822
+
+=== Kesimpulan Ringkas ===
+Model final yang dipilih adalah Random Forest dengan kondisi Without Balancing. Model ini dipilih berdasarkan performa validation set dan threshold optimization, kemudian dievaluasi pada test set dengan hasil Accuracy 0.8344 dan F1-Macro 0.8121.
+
+Catatan metodologis: pemilihan model dilakukan menggunakan validation set, sedangkan test set digunakan untuk evaluasi akhir. Dengan demikian, hasil test set tidak digunakan sebagai dasar utama pemilihan model.
+
+
+===== CELL 49 (markdown) =====
+--- SOURCE ---
+
+## 12. Prediksi Password Baru
+
+===== CELL 50 (code) =====
+--- SOURCE ---
+# ============================================================
+# DEPLOYMENT SIMULATION: PREDIKSI PASSWORD BARU
+# ============================================================
+
+print("=" * 60)
+print("DEPLOYMENT SIMULATION: PREDIKSI PASSWORD BARU")
+print("=" * 60)
+
+print(f"Model final : {final_model_name} [{final_condition}]")
+print(f"Thresholds  : {final_thresholds}")
+
+
+# ============================================================
+# Fungsi prediksi batch dengan threshold
+# ============================================================
+
+def predict_with_thresholds(model, X_data, thresholds=None):
+    """
+    Prediksi batch menggunakan threshold yang sama dengan deployment.
+    """
+    if thresholds is None:
+        return model.predict(X_data)
+
+    try:
+        proba = model.predict_proba(X_data)
+        thresholds = np.array(thresholds, dtype=float)
+        return np.argmax(proba / thresholds, axis=1)
+    except AttributeError:
+        return model.predict(X_data)
+
+
+# ============================================================
+# Fungsi prediksi satu password
+# ============================================================
+
+def predict_password(password: str, model, feature_cols, thresholds=None) -> dict:
+    """
+    Prediksi kekuatan satu password.
+
+    KONSISTENSI DEPLOYMENT: input TIDAK di-strip — password dievaluasi
+    persis seperti yang diketik user, identik dengan representasi
+    training (normalize_password). " secret " != "secret".
+
+    Output:
+    - label: weak / medium / strong
+    - confidence: probabilitas kelas terpilih
+    - probabilities: probabilitas semua kelas
+    """
+
+    class_names = ["weak", "medium", "strong"]
+
+    # Cek kosong pada string MENTAH (tanpa strip):
+    # "   " adalah password valid sepanjang 3 karakter.
+    if password is None or len(str(password)) == 0:
+        return {
+            "label": "weak",
+            "confidence": 1.0,
+            "probabilities": {"weak": 1.0, "medium": 0.0, "strong": 0.0}
+        }
+
+    pw_clean = normalize_password(password)
+
+    # Ekstraksi fitur password baru (string identik dengan training)
+    feat = extract_features(pw_clean)
+
+    missing = [f for f in feature_cols if f not in feat]
+    if missing:
+        raise ValueError(f"Fitur hilang dari extract_features(): {missing}")
+
+    feat_df = pd.DataFrame([feat])[feature_cols]
+
+    try:
+        proba = model.predict_proba(feat_df)[0]
+
+        if thresholds is not None:
+            thresholds = np.array(thresholds, dtype=float)
+            pred = int(np.argmax(proba / thresholds))
+        else:
+            pred = int(np.argmax(proba))
+
+        confidence = float(proba[pred])
+
+        return {
+            "label": class_names[pred],
+            "confidence": confidence,
+            "probabilities": {c: float(p) for c, p in zip(class_names, proba)}
+        }
+
+    except AttributeError:
+        pred = int(model.predict(feat_df)[0])
+        return {"label": class_names[pred], "confidence": None,
+                "probabilities": None}
+
+
+# ============================================================
+# Demo prediksi password baru
+# ============================================================
+
+test_passwords = [
+    "123456",
+    "mandiri88",
+    "qwerty",
+    "Hello123",
+    "Passw0rd",
+    "summer2026",
+    "X#9kL!2mQ@",
+    "arcimedes33!",
+    "P@ssw0rd!Secure2025"
+]
+
+print(f"\n{'Password':<25} {'Label':<10} {'Confidence':>12}")
+print("-" * 52)
+
+prediction_rows = []
+
+for pw in test_passwords:
+    result = predict_password(
+        password=pw,
+        model=final_model,
+        feature_cols=FEATURE_COLS,
+        thresholds=final_thresholds
+    )
+
+    confidence_text = (
+        f"{result['confidence']:.2%}"
+        if result["confidence"] is not None
+        else "-"
+    )
+
+    print(f"{pw:<25} {result['label']:<10} {confidence_text:>12}")
+
+    prediction_rows.append({
+        "Password": pw,
+        "Predicted Label": result["label"],
+        "Confidence": result["confidence"],
+        "Prob Weak": None if result["probabilities"] is None else result["probabilities"]["weak"],
+        "Prob Medium": None if result["probabilities"] is None else result["probabilities"]["medium"],
+        "Prob Strong": None if result["probabilities"] is None else result["probabilities"]["strong"],
+    })
+
+
+prediction_demo_df = pd.DataFrame(prediction_rows)
+
+print("\n=== Detail Probabilitas Prediksi ===")
+print(prediction_demo_df.to_string(index=False))
+
+print(
+    "\nCatatan: hasil prediksi password baru menggunakan model final dan threshold "
+    "yang sama dengan tahap evaluasi final, sehingga simulasi ini konsisten "
+    "dengan skenario deployment."
+)
+
+
+# ============================================================
+# SHAP: Penjelasan fitur per password
+# Memerlukan cell SHAP sudah dijalankan agar explainer tersedia.
+# ============================================================
+
+def get_shap_values_for_class(shap_output, class_index):
+    """
+    Mengambil nilai SHAP untuk satu sampel dan satu kelas prediksi.
+
+    Mendukung beberapa format output SHAP:
+    - list: [kelas_0, kelas_1, kelas_2]
+    - ndarray 3D: (n_samples, n_features, n_classes)
+    - ndarray 2D: (n_samples, n_features)
+    """
+
+    if isinstance(shap_output, list):
+        # Format lama SHAP multiclass
+        return np.asarray(shap_output[class_index][0], dtype=float)
+
+    shap_output = np.asarray(shap_output)
+
+    if shap_output.ndim == 3:
+        # Format baru SHAP multiclass: sample x feature x class
+        return np.asarray(shap_output[0, :, class_index], dtype=float)
+
+    elif shap_output.ndim == 2:
+        # Format binary/single output
+        return np.asarray(shap_output[0], dtype=float)
+
+    else:
+        raise ValueError(
+            f"Format output SHAP tidak dikenali. Shape: {shap_output.shape}"
+        )
+
+
+if 'explainer' not in globals():
+    print("[INFO] Jalankan cell SHAP terlebih dahulu agar penjelasan fitur tersedia.")
+
+else:
+    print("=== SHAP: Kontribusi Fitur per Password ===")
+
+    n_top = 6
+
+    fig, axes = plt.subplots(
+        len(test_passwords),
+        1,
+        figsize=(10, 3 * len(test_passwords))
+    )
+
+    if len(test_passwords) == 1:
+        axes = [axes]
+
+    for ax, pw in zip(axes, test_passwords):
+
+        # ====================================================
+        # 1. Ekstraksi fitur password
+        # ====================================================
+
+        feat_pw = extract_features(pw)
+
+        missing_pw = [f for f in FEATURE_COLS if f not in feat_pw]
+
+        if missing_pw:
+            raise ValueError(
+                f"Fitur hilang dari extract_features() untuk password '{pw}': {missing_pw}"
+            )
+
+        feat_df_pw = pd.DataFrame([feat_pw])[FEATURE_COLS]
+        feat_arr = feat_df_pw.values
+
+
+        # ====================================================
+        # 2. Transformasi fitur jika model memakai scaler
+        # ====================================================
+
+        feat_arr_for_shap = feat_arr
+
+        if hasattr(final_model, "named_steps") and "scaler" in final_model.named_steps:
+            feat_arr_for_shap = final_model.named_steps["scaler"].transform(feat_arr)
+
+
+        # ====================================================
+        # 3. Prediksi label password
+        # ====================================================
+
+        r_pw = predict_password(
+            password=pw,
+            model=final_model,
+            feature_cols=FEATURE_COLS,
+            thresholds=final_thresholds
+        )
+
+        cls_idx = list(CLASS_NAMES).index(r_pw["label"])
+
+
+        # ====================================================
+        # 4. Ambil nilai SHAP untuk kelas prediksi
+        # ====================================================
+
+        sv = explainer.shap_values(feat_arr_for_shap)
+
+        sv_cls = get_shap_values_for_class(
+            shap_output=sv,
+            class_index=cls_idx
+        )
+
+        sv_cls = np.asarray(sv_cls, dtype=float)
+
+
+        # ====================================================
+        # 5. Ambil top fitur berdasarkan nilai absolut SHAP
+        # ====================================================
+
+        top_idx = np.argsort(np.abs(sv_cls))[-n_top:][::-1]
+
+        top_feats = [FEATURE_COLS[int(i)] for i in top_idx]
+        top_vals = sv_cls[top_idx]
+
+
+        # ====================================================
+        # 6. Visualisasi kontribusi fitur
+        # ====================================================
+
+        colors = [
+            "#EF5350" if float(v) < 0 else "#42A5F5"
+            for v in top_vals
+        ]
+
+        ax.barh(
+            range(len(top_feats)),
+            top_vals,
+            color=colors,
+            alpha=0.85
+        )
+
+        ax.set_yticks(range(len(top_feats)))
+        ax.set_yticklabels(top_feats, fontsize=9)
+        ax.axvline(0, color="black", linewidth=0.8)
+
+        confidence_text = (
+            f'{r_pw["confidence"]:.1%}'
+            if r_pw["confidence"] is not None
+            else "-"
+        )
+
+        ax.set_title(
+            f'"{pw}" → {r_pw["label"].upper()} ({confidence_text} confidence)',
+            fontsize=10,
+            fontweight="bold"
+        )
+
+        ax.grid(axis="x", alpha=0.3)
+
+        # Agar fitur dengan kontribusi terbesar tampil di atas
+        ax.invert_yaxis()
+
+
+    plt.suptitle(
+        "SHAP: Kontribusi Fitur per Password\n"
+        "(biru = mendukung kelas prediksi | merah = melawan kelas prediksi)",
+        fontsize=11,
+        fontweight="bold"
+    )
+
+    plt.tight_layout()
+    plt.show()
+
+--- OUTPUT (stream) ---
+============================================================
+DEPLOYMENT SIMULATION: PREDIKSI PASSWORD BARU
+============================================================
+Model final : Random Forest [Without Balancing]
+Thresholds  : [0.25 0.25 0.55]
+
+Password                  Label        Confidence
+----------------------------------------------------
+123456                    weak             99.79%
+mandiri88                 medium           28.73%
+qwerty                    weak             99.96%
+Hello123                  weak             50.23%
+Passw0rd                  weak             79.27%
+summer2026                weak             36.29%
+X#9kL!2mQ@                strong           94.68%
+arcimedes33!              strong           73.62%
+P@ssw0rd!Secure2025       strong          100.00%
+
+=== Detail Probabilitas Prediksi ===
+           Password Predicted Label  Confidence  Prob Weak  Prob Medium  Prob Strong
+             123456            weak    0.997890   0.997890     0.002110     0.000000
+          mandiri88          medium    0.287281   0.234381     0.287281     0.478338
+             qwerty            weak    0.999556   0.999556     0.000444     0.000000
+           Hello123            weak    0.502261   0.502261     0.497517     0.000222
+           Passw0rd            weak    0.792675   0.792675     0.207325     0.000000
+         summer2026            weak    0.362913   0.362913     0.139198     0.497889
+         X#9kL!2mQ@          strong    0.946803   0.017263     0.035933     0.946803
+       arcimedes33!          strong    0.736175   0.071183     0.192642     0.736175
+P@ssw0rd!Secure2025          strong    1.000000   0.000000     0.000000     1.000000
+
+Catatan: hasil prediksi password baru menggunakan model final dan threshold yang sama dengan tahap evaluasi final, sehingga simulasi ini konsisten dengan skenario deployment.
+=== SHAP: Kontribusi Fitur per Password ===
+
+--- OUTPUT (display_data) ---
+<Figure size 1000x2700 with 9 Axes>
+
+===== CELL 51 (markdown) =====
+--- SOURCE ---
+
+
+## 13. Simpan Model
+
+===== CELL 52 (code) =====
+--- SOURCE ---
+# ============================================================
+# 13. SIMPAN MODEL FINAL
+# ============================================================
+# Model yang disimpan adalah model final yang sudah dipilih
+# berdasarkan validation set dan threshold optimization.
+#
+# Payload berisi:
+# - model final + daftar fitur + nama kelas
+# - threshold MENTAH (presisi penuh) untuk deployment
+# - fingerprint rockyou & versi fitur untuk verifikasi serving
+# - metrik evaluasi final pada test set
+# ============================================================
+
+print("=" * 60)
+print("13. SIMPAN MODEL FINAL")
+print("=" * 60)
+
+os.makedirs("model", exist_ok=True)
+
+payload = {
+    # Model dan metadata utama
+    "model": final_model,
+    "feature_cols": FEATURE_COLS,
+    "class_names": CLASS_NAMES,
+    "model_name": final_model_name,
+    "condition": final_condition,
+
+    # Fingerprint untuk verifikasi saat serving (cegah silent-zero bug
+    # dan ketidakcocokan versi ekstraksi fitur)
+    "rockyou_size": len(ROCKYOU),
+    "feature_version": FEATURE_VERSION,
+
+    # Threshold deployment — MENTAH, presisi penuh (audit fix:
+    # threshold yang disimpan identik dengan yang dievaluasi)
+    "thresholds": [float(t) for t in final_thresholds],
+    "prediction_mode": prediction_mode,
+
+    # Metrik validasi untuk seleksi model
+    "val_f1_default": float(best_threshold_row["F1 Default"]),
+    "val_f1_tuned": float(best_threshold_row["F1 Tuned"]),
+    "val_gain": float(best_threshold_row["Gain"]),
+    "threshold_mode": best_threshold_row["Mode"],
+
+    # Spesifikasi & verifikasi keamanan
+    "max_weak_to_strong": float(MAX_WEAK_TO_STRONG),
+    "val_weak_to_strong": float(best_threshold_row["Weak->Strong"]),
+    "test_weak_to_strong": float(test_ws_rate),
+    "test_weak_recall": float(final_report_dict["weak"]["recall"]),  # info
+
+    # Metrik evaluasi final pada test set
+    "test_accuracy": float(final_acc),
+    "test_f1_macro": float(final_f1_macro),
+    "test_f1_weighted": float(final_f1_weighted),
+
+    # Classification report final
+    "final_report": final_report_dict,
+}
+
+model_path = "model/password_classifier_structural.pkl"
+
+joblib.dump(payload, model_path)
+
+print(f"Model tersimpan : {model_path}")
+print(f"Model           : {final_model_name} [{final_condition}]")
+print(f"Prediction Mode : {prediction_mode}")
+print(f"Feature Version : {FEATURE_VERSION}")
+print(f"Val F1 Default  : {best_threshold_row['F1 Default']:.4f}")
+print(f"Val F1 Tuned    : {best_threshold_row['F1 Tuned']:.4f}")
+print(f"Final Test F1   : {final_f1_macro:.4f}")
+print(f"Final Test Acc  : {final_acc:.4f}")
+print(f"Test Weak->Strong: {test_ws_rate:.2%} (maks {MAX_WEAK_TO_STRONG:.0%})")
+print(f"Test WeakRecall  : {final_report_dict['weak']['recall']:.4f} (info)")
+print(f"Thresholds      : {[float(t) for t in final_thresholds]}")
+
+
+# ============================================================
+# Verifikasi load ulang model
+# ============================================================
+
+loaded = joblib.load(model_path)
+
+test_pw = "yogi123"
+
+result = predict_password(
+    password=test_pw,
+    model=loaded["model"],
+    feature_cols=loaded["feature_cols"],
+    thresholds=loaded["thresholds"]
+)
+
+confidence_text = (
+    f"{result['confidence']:.2%}"
+    if result["confidence"] is not None
+    else "-"
+)
+
+print(f"\nVerifikasi load ulang -> '{test_pw}': {result['label']} ({confidence_text})")
+
+--- OUTPUT (stream) ---
+============================================================
+13. SIMPAN MODEL FINAL
+============================================================
+Model tersimpan : model/password_classifier_structural.pkl
+Model           : Random Forest [Without Balancing]
+Prediction Mode : Optimized Threshold
+Feature Version : v5-year-corematch
+Val F1 Default  : 0.8215
+Val F1 Tuned    : 0.8111
+Final Test F1   : 0.8121
+Final Test Acc  : 0.8344
+Test Weak->Strong: 4.73% (maks 5%)
+Test WeakRecall  : 0.7601 (info)
+Thresholds      : [0.25000000000000006, 0.25, 0.5500000000000002]
+
+Verifikasi load ulang -> 'yogi123': weak (53.51%)
+
