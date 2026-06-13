@@ -427,22 +427,26 @@ n_jobs=1, random_state=42, refit=True:
 **Best Params Random Forest [Without Balancing]**: output preview pada Cell 18
 menampilkan dict `best_params_` yang terpotong oleh representasi string pandas:
 `{'n_estimators': 300, 'min_samples_leaf': 5, ...}` `[notebook cell 18, output]`.
-Nilai lengkap parameter lain (`max_depth`, `max_features`, dan parameter lain dari
-grid Random Forest pada [4.4](#44-grid-hyperparameter-randomizedsearchcv)) tidak
-tertulis penuh pada output yang tersedia di `_nb_dump.txt`, dan tidak ada kernel
-notebook aktif pada sesi penulisan dokumentasi ini untuk menjalankan ulang
-`search.best_params_`.
+Nilai lengkap parameter (termasuk `max_depth`, `max_features`, dan parameter lain
+dari grid Random Forest pada [4.4](#44-grid-hyperparameter-randomizedsearchcv))
+diambil dari `clf.get_params()` pada model final yang tersimpan:
 
-| Parameter | Nilai |
-|---|---|
-| `n_estimators` | 300 |
-| `min_samples_leaf` | 5 |
-| `max_depth` | [JALANKAN MANUAL: jalankan cell `rf_final = estimators_no_bal[("Without Balancing", "Random Forest")]; clf = rf_final.named_steps["clf"] if hasattr(rf_final, "named_steps") else rf_final; print(clf.get_params())` di kernel pasca Cell 16, lalu isi nilai ini] |
-| `max_features` | [JALANKAN MANUAL: idem] |
+| Parameter | Nilai | Catatan |
+|---|---|---|
+| `n_estimators` | 300 | Jumlah pohon |
+| `max_depth` | 20 | Kedalaman maksimum pohon |
+| `min_samples_leaf` | 5 | Minimum sampel per daun |
+| `max_features` | 0.5 | 50% fitur dipertimbangkan per split |
+| `criterion` | gini | Fungsi pengukuran kualitas split |
+| `bootstrap` | True | Sampling dengan pengembalian |
+| `random_state` | 42 | Seed untuk reprodusibilitas |
+| `n_jobs` | -1 | Paralelisasi penuh semua CPU core |
 
-Sitasi: `[notebook cell 18, output]` (untuk `n_estimators` dan `min_samples_leaf`); sisanya
-[JALANKAN MANUAL: jalankan cell `get_params()` di atas setelah kernel selesai di Cell 16,
-lalu isi tabel ini].
+*Parameter yang tidak tercantum bernilai default scikit-learn
+(ccp_alpha=0.0, max_leaf_nodes=None, min_samples_split=2,
+min_weight_fraction_leaf=0.0, oob_score=False, warm_start=False).*
+
+Sitasi: `[payload model/password_classifier_structural.pkl — clf.get_params(), diambil pasca training Cell 16]`.
 
 ### 5.2 Threshold Optimization
 
@@ -1001,26 +1005,15 @@ Input TIDAK di-strip; satu-satunya normalisasi (truncate 100) terjadi di dalam
 
 ## 9. CATATAN UNTUK PENULIS NASKAH
 
-### 9.1 Item yang Memerlukan Tindak Lanjut atau Bersifat Keterbatasan Permanen
+### 9.1 Keterbatasan Permanen (Tidak Dapat Diisi Tanpa Data Baru/Eksperimen Baru)
 
-**Memerlukan tindak lanjut (dapat diisi jika kernel notebook dijalankan ulang):**
-
-1. **Section 5.1** — Hyperparameter lengkap (`best_params_`) untuk Random Forest
-   [Without Balancing]: output yang dibaca terpotong oleh representasi string pandas
-   (`{'n_estimators': 300, 'min_samples_leaf': 5, ...}`); nilai `max_depth` dan
-   `max_features` terpilih belum terisi. Ditandai `[JALANKAN MANUAL: ...]` pada tabel
-   di Section 5.1 — isi setelah menjalankan
-   `clf.get_params()` pada estimator `estimators_no_bal[("Without Balancing", "Random Forest")]`.
-
-**Keterbatasan permanen (tidak dapat diisi tanpa data baru/eksperimen baru):**
-
-2. **Section 3.1** — Tidak ada skema penamaan versi fitur formal sebelum
+1. **Section 3.1** — Tidak ada skema penamaan versi fitur formal sebelum
    `"v5-year-corematch"` (mis. "v1"–"v4") dalam notebook/kode; hanya satu nilai
    `FEATURE_VERSION` yang pernah dijalankan.
-3. **Section 5.12 / 6.1** — Nilai numerik kontribusi SHAP (per fitur, per password)
+2. **Section 5.12 / 6.1** — Nilai numerik kontribusi SHAP (per fitur, per password)
    hanya tersedia sebagai gambar plot (bar chart, beeswarm) pada Cell 46 dan Cell 50;
    tidak ada representasi teks/tabel angka SHAP pada sumber yang dibaca.
-4. **Section 4.6** — Tidak ada baris tabel bermode `Unconstrained` pada output Cell 20
+3. **Section 4.6** — Tidak ada baris tabel bermode `Unconstrained` pada output Cell 20
    yang dibaca; hanya hasil mode `Constrained` (yang dipakai untuk keempat model
    terpilih) yang tersedia.
 
