@@ -20,7 +20,7 @@ sebelum training `[notebook cell 10, komentar: "label asli data.csv berbeda kare
 
 ### 1.2 Pendekatan
 
-1. **Data**: 669.640 baris password+label mentah dari `data.csv` `[notebook cell 3, output: "Dataset loaded: 669,640 baris, 2 kolom"]`.
+1. **Data**: 669.640 baris password+label mentah dari `data.csv` `[notebook cell 3, output: "Dataset loaded: 669.640 baris, 2 kolom"]`.
 2. **Preprocessing**: pembersihan minimal (hapus 1 baris null, tanpa strip whitespace, tanpa hapus duplikat berdasarkan strip) menghasilkan 669.639 baris bersih `[notebook cell 8, output]`.
 3. **Feature Engineering**: 25 fitur struktural (21 fitur dasar + 4 fitur interaksi) diekstrak dari setiap password secara murni struktural — TANPA memanggil zxcvbn saat inference `[notebook cell 10, output: "Fitur: 21 original + 4 interaksi = 25 total"]`.
 4. **Relabeling**: setiap password diberi label ulang menggunakan skor zxcvbn (`zxcvbn_label()`), menghasilkan distribusi kelas baru `{0: 127674, 1: 189603, 2: 352362}` `[notebook cell 10, output]`.
@@ -672,6 +672,24 @@ Sebagai gantinya, Bagian [5.11](#511-feature-importance-cell-42-insight-4) (feat
 importance dari `feature_importances_`) dapat digunakan sebagai sumber kuantitatif
 tentang fitur paling berpengaruh pada model final.
 
+**Panduan penulisan naskah untuk SHAP**: karena nilai numerik SHAP
+per fitur per password tidak tersedia dalam bentuk teks/tabel,
+referensi di naskah cukup ditulis sebagai "ditunjukkan pada
+Gambar X.X" dengan melampirkan screenshot output Cell 46 (SHAP
+beeswarm/bar global) dan Cell 50 (SHAP individual per password)
+dari notebook. Tiga temuan yang DAPAT dikutip secara numerik dari
+Section 5.11 (Feature Importance) sebagai konteks:
+- `length` adalah fitur paling berpengaruh (importance = 0.358102)
+- `ix_length_entropy` kedua (importance = 0.191838)
+- `in_rockyou` ketiga (importance = 0.097823)
+- `rockyou_core_match` keempat (importance = 0.082237) —
+  fitur baru v5 dengan importance tertinggi di antara 4 fitur baru
+Feature importance (dari `feature_importances_` RF) berbeda secara
+teknis dari nilai SHAP (TreeExplainer), namun keduanya mengukur
+kontribusi fitur dan umumnya berkorelasi untuk Random Forest.
+Angka importance di atas dapat dikutip di naskah dengan sitasi
+`[notebook Cell 42, output]`.
+
 ---
 
 ## 6. ANALISIS ERROR & LIMITATION
@@ -1049,6 +1067,21 @@ section untuk detail dan sitasi.
   ("evaluasi semua kandidat", Test Accuracy 0.8512, F1-Macro 0.8215 untuk RF Without
   Balancing), SELALU sebutkan mode prediksi yang dipakai — keduanya valid tetapi
   mengukur hal berbeda (dengan vs tanpa threshold optimization).
+- **Dua angka Test F1-Macro untuk Random Forest [Without Balancing]**
+  — ada DUA angka berbeda yang keduanya valid dan keduanya ada di
+  dokumen ini:
+  - **0.8215** = hasil prediksi DEFAULT (`argmax(proba)`, tanpa
+    threshold optimization) → muncul di Cell 27 (10.3) dan
+    Cell 48 (Insight 7). Ini adalah performa "terbaik yang bisa
+    dicapai model secara teknis" tanpa constraint apapun.
+  - **0.8121** = hasil prediksi OPTIMIZED THRESHOLD
+    (`argmax(proba / [0.25, 0.25, 0.55])`, dengan constraint
+    weak→strong ≤ 5%) → muncul di Cell 23 (10.1). Ini adalah
+    performa **RESMI model final yang dideploy**.
+  Naskah skripsi HARUS menggunakan **0.8121** sebagai angka utama
+  hasil eksperimen. Angka 0.8215 boleh disebut sebagai perbandingan
+  ("tanpa constraint threshold, model mencapai F1-Macro 0.8215")
+  tapi JANGAN dijadikan headline tanpa keterangan mode prediksinya.
 
 ---
 

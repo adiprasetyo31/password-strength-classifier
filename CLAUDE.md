@@ -10,12 +10,12 @@
 
 **Name**: Obsidian Vault
 **Type**: Undergraduate Thesis (Skripsi) — Password Strength Classification Website
-**Goal**: A web-based tool that checks password strength using a Machine Learning model (Python `.pkl` file served via REST API) and classifies passwords into three tiers: `weak`, `moderate`, or `strong`. Supports side-by-side password comparison and SHAP-based feature explanation.
+**Goal**: A web-based tool that checks password strength using a Machine Learning model (Python `.pkl` file served via REST API) and classifies passwords into three tiers: `weak`, `medium`, or `strong`. Supports SHAP-based feature explanation.
 
 **Current Status**:
 - Frontend: Complete and integrated with ML backend
 - ML Backend: Integrated — FastAPI serving Random Forest model via REST API
-- Rule-based engine: Active as fallback when backend unavailable
+- Tidak ada fallback rule-based — sistem sepenuhnya bergantung pada ML backend
 
 ---
 
@@ -28,13 +28,11 @@
 | Language | TypeScript 6 (strict) |
 | UI framework | React 19 |
 | Routing | React Router 7 |
-| Server state | TanStack React Query 5 |
 | Styling | Tailwind CSS 3 + tailwind-merge + tailwindcss-animate |
 | Animations | Motion (Framer Motion 12) |
 | Icons | Lucide React |
 | HTTP client | Axios (configured, active) |
 | UI primitives | Radix UI React Slot, Class Variance Authority (CVA), clsx |
-| Export / share | html-to-image, canvas-confetti |
 | Linting | ESLint 9 (flat config) + typescript-eslint |
 | Formatting | Prettier 3 + prettier-plugin-tailwindcss |
 
@@ -44,7 +42,7 @@
 | Framework | FastAPI |
 | Server | Uvicorn |
 | ML Model | Random Forest (trained, saved as `.pkl`) |
-| Feature extraction | custom 20-feature structural pipeline (no zxcvbn at inference) |
+| Feature extraction | custom 25-feature structural pipeline (v5-year-corematch, no zxcvbn at inference) |
 | Explainability | SHAP (TreeExplainer) |
 | Data validation | Pydantic |
 | Dependencies | pandas, numpy, scikit-learn, shap, joblib |
@@ -56,24 +54,22 @@
 ### Password Analysis Flow
 
 ```
-User Input
+User Input (TIDAK di-trim sebelum dikirim)
     │
     ▼
 usePasswordStrength() hook
     │
     ▼
-analyzePassword() [src/features/password-checker/services/checkPassword.ts]
+analyzePassword() [checkPassword.ts]
     │
-    ├─► POST http://localhost:8000/analyze  ← PRIMARY: FastAPI + Random Forest
-    │       Response: { score, state, levelText, metrics, crackTimes, issues }
-    │
-    └─► analyzeLocal() [fallback jika backend tidak tersedia]
-            ├─► calculateEntropy()      [utils/entropy.ts]
-            ├─► calculateDiversity()    [utils/entropy.ts]
-            └─► calculatePatternScore() [utils/patterns.ts]
+    └─► POST http://localhost:8000/analyze  ← FastAPI + Random Forest
+            Response: { score, state, levelText }
+            Jika backend mati → error dilempar ke pemanggil,
+            tampilkan "Backend ML tidak tersedia"
     │
     ▼
-PasswordCheckResult → ResultCard, SecurityBreakdown, ComparisonPanel
+PasswordCheckResult → ResultCard (shield level),
+ShapExplainer (panel SHAP, lazy)
 ```
 
 ### SHAP Explanation Flow
@@ -91,7 +87,7 @@ fetchShapExplanation(password) [checkPassword.ts]
 POST http://localhost:8000/shap
     │
     ├─► extract_features(password)       [backend/features.py]
-    │       → 20 fitur numerik
+    │       → 25 fitur numerik (v5-year-corematch)
     │
     ├─► model.predict_proba + threshold  → prediksi label + probabilitas
     │
@@ -101,7 +97,8 @@ POST http://localhost:8000/shap
 ShapResponse: { label, confidence, probabilities, contributions[] }
     │
     ▼
-ContributionChart (diverging bar) + ProbabilityBars
+ShapExplainer — render langsung: diverging bar chart (kontribusi)
++ probability bars (tiga kelas)
 ```
 
 ### Backend Analysis Flow
@@ -109,27 +106,24 @@ ContributionChart (diverging bar) + ProbabilityBars
 ```
 POST /analyze { password }
     │
-    ├─► extract_features(password)   [backend/features.py]
-    │       → 20 fitur struktural (tanpa zxcvbn)
+    ├─► jika kosong → return { score:0, state:"weak", levelText:... }
+    │
+    ├─► extract_features(password)   [backend/features.py — 25 fitur v5]
+    │       normalize_password() → cast str + truncate 100, TANPA strip
     │
     ├─► model.predict_proba(features)
-    │       + argmax(proba / thresholds)  ← threshold dimuat dari payload .pkl
-    │       → label: weak / medium / strong
+    │       + argmax(proba / thresholds)  thresholds=[0.25, 0.25, 0.55]
+    │       → state: weak / medium / strong (apa adanya, tanpa rename)
     │
-    ├─► map "medium" → "moderate"    [untuk konsistensi frontend]
-    │
-    ├─► compute_metrics(password)    [rule-based: entropy, diversity, pattern]
-    ├─► compute_crack_times(password)
-    └─► generate_issues(password, state)
-    │
-    └─► Response: PasswordCheckResult
+    └─► Response: { score, state, levelText }
 
 POST /shap { password }
     │
-    ├─► predict (sama dengan /analyze)
-    └─► TreeExplainer.shap_values     → top-6 kontribusi fitur
-    │
-    └─► Response: ShapResponse
+    ├─► _predict() (sama dengan /analyze)
+    ├─► TreeExplainer.shap_values(feat_arr) → top-6 fitur
+    └─► Response: { label, confidence, probabilities,
+            contributions[{ feature, feature_label,
+            value, direction }] }
 ```
 
 ### Model & Features
@@ -137,7 +131,7 @@ POST /shap { password }
 | Komponen | Detail |
 |---|---|
 | Algoritma | Random Forest (without balancing) |
-| Fitur | 20 fitur struktural (length, entropy, char stats, rockyou, interaction) |
+| Fitur | 25 fitur struktural (21 dasar + 4 interaksi, v5-year-corematch: length, entropy, char stats, rockyou, year/date, interaction) |
 | Label source (training) | zxcvbn (expert labeler — tidak dipakai saat inference) |
 | Thresholds | Per-kelas, dioptimasi pada validation set, disimpan di payload .pkl |
 | Explainability | SHAP TreeExplainer (dibangun sekali saat startup) |
@@ -147,7 +141,7 @@ POST /shap { password }
 | ML Output | Frontend State | Score (titik tengah) |
 |---|---|---|
 | `weak` | `weak` | 20 |
-| `medium` | `moderate` | 55 |
+| `medium` | `medium` | 55 |
 | `strong` | `strong` | 85 |
 
 ---
@@ -164,20 +158,19 @@ Skripsi/
 ├── eslint.config.js
 ├── postcss.config.js
 ├── package.json
-├── .env.local                         # VITE_API_URL=http://localhost:8000
-│
-├── dataset/
-│   └── rockyou.txt                    # Dimuat oleh backend saat startup
-│
-├── model/
-│   └── password_classifier_structural.pkl  # Output dari notebook training
+├── .env.local                         # VITE_API_URL=http://localhost:8000 (opsional, gitignored)
 │
 ├── backend/                           # Python FastAPI backend
 │   ├── main.py                        # FastAPI app: /analyze, /shap, /health
-│   ├── features.py                    # extract_features() — 20 fitur struktural
+│   ├── features.py                    # extract_features() — 25 fitur struktural (v5)
 │   ├── requirements.txt               # Python dependencies (termasuk shap)
+│   ├── dataset/
+│   │   ├── rockyou.txt                # Dimuat oleh backend saat startup
+│   │   ├── data.csv
+│   │   ├── data_features_rockyou.csv
+│   │   └── data_features_rockyou.csv.meta.json
 │   └── model/
-│       └── password_classifier_structural.pkl  # Copy dari /model/ untuk serving
+│       └── password_classifier_structural.pkl  # Output dari notebook training
 │
 ├── public/
 │   ├── favicon.svg
@@ -199,41 +192,24 @@ Skripsi/
     │   ├── layout/
     │   │   ├── Layout.tsx
     │   │   ├── Navbar.tsx
-    │   │   ├── Navbar.css
     │   │   └── Footer.tsx
     │   └── ui/
-    │       └── RevealOnScroll.tsx
     ├── pages/
-    │   ├── Home/
-    │   │   └── index.tsx
-    │   ├── Technology/
-    │   │   └── index.tsx
-    │   └── HowItWorks/
-    │       └── index.tsx
+    │   └── Home/
+    │       └── index.tsx               # Satu-satunya rute (App.tsx)
     └── features/
         └── password-checker/
             ├── types/
             │   └── index.ts            # Semua shared types
             ├── services/
             │   └── checkPassword.ts    # analyzePassword + fetchShapExplanation
-            ├── utils/
-            │   ├── entropy.ts
-            │   ├── patterns.ts
-            │   └── crackTime.ts
             ├── hooks/
-            │   ├── usePasswordStrength.ts
-            │   └── useScrollReveal.ts
+            │   └── usePasswordStrength.ts
             └── components/
                 ├── HeroSection.tsx
                 ├── PasswordInput.tsx
                 ├── ResultCard.tsx
-                ├── SecurityBreakdown.tsx
-                ├── ShapExplainer.tsx       # ← Baru: tombol + panel SHAP
-                ├── ComparisonPanel.tsx
-                ├── WorkshopInput.tsx
-                ├── ShareModal.tsx
-                ├── ShareCard.tsx
-                └── SuccessOverlay.tsx
+                └── ShapExplainer.tsx       # Tombol + panel SHAP
 ```
 
 ---
@@ -296,15 +272,8 @@ npm run build   # TypeScript check harus pass
 ## Features Implemented
 
 ### Core Analysis
-- [x] ML Backend (primary): Random Forest via FastAPI POST /analyze
-- [x] Rule-based fallback: aktif otomatis jika backend tidak tersedia
-- [x] Shannon entropy calculation
-- [x] Character diversity scoring
-- [x] Pattern detection: common passwords, keyboard walks, sequential, repeating
-- [x] Weighted composite score (0–100): entropy 40% + diversity 25% + pattern 35%
-- [x] Strength classification: `weak` / `moderate` / `strong`
-- [x] Security issues disesuaikan dengan label ML
-- [x] Brute-force crack time estimation (3 hardware tiers)
+- [x] ML Backend: Random Forest via FastAPI POST /analyze (satu-satunya sumber analisis, tanpa fallback)
+- [x] Strength classification: `weak` / `medium` / `strong`
 
 ### SHAP Explainability
 - [x] POST /shap endpoint — TreeExplainer dibangun sekali saat startup
@@ -315,27 +284,20 @@ npm run build   # TypeScript check harus pass
 - [x] Graceful error handling saat backend tidak tersedia
 
 ### UI / UX
-- [x] Animated SVG score ring (0–100)
+- [x] Ring dengan posisi arc tetap per kelas (weak=1/3, medium=2/3, strong=1) + ShieldIcon
 - [x] Animated threat-scanning line untuk weak passwords
-- [x] Success overlay + canvas-confetti
-- [x] Share result sebagai PNG (html-to-image)
-- [x] Side-by-side comparison panel
-- [x] 4 quick-test password chips di Workshop
-- [x] Scroll-reveal fade-in animation
 - [x] Live weak-password counter di HeroSection
 - [x] Password show/hide visibility toggle
 - [x] Loading state saat menunggu response ML backend
-- [x] Tombol Clear dan Test another via `forwardRef`
+- [x] Tombol Clear via `forwardRef`
 
 ### Navigation & Routing
-- [x] 3-page SPA: Home, Technology (Workshop), HowItWorks
-- [x] URL query param `?from=...` dari Home ke Technology page
-- [x] Active link highlighting di Navbar
+- [x] Single-page app: hanya Home (App.tsx — satu `<Route index>`)
+- [x] Navbar minimal: logo saja, tanpa nav link
 
 ### Infrastructure
 - [x] Axios client: timeout 5s + error interceptor
 - [x] `VITE_API_URL` env var support
-- [x] TanStack React Query provider
 - [x] ESLint + TypeScript strict — 0 errors, 0 warnings
 
 ---
@@ -343,44 +305,30 @@ npm run build   # TypeScript check harus pass
 ## Types Reference
 
 ```ts
-// ── Tipe utama hasil analisis password ────────────────────
-type StrengthLevel = 'weak' | 'moderate' | 'strong'
+// ── Tiga tingkat kekuatan password ─────────────────────────
+export type StrengthLevel = 'weak' | 'medium' | 'strong'
 
-type PasswordCheckResult = {
-  password:   string
-  score:      number        // 0–100 (rule-based) atau titik tengah label ML
-  state:      StrengthLevel
-  levelText:  string
-  metrics: {
-    entropy:   number       // 0–100
-    diversity: number
-    pattern:   number
-  }
-  crackTimes: {
-    consumer:    number     // detik — RTX 4090
-    enterprise:  number
-    nationState: number
-  }
-  issues: SecurityIssue[]
-}
-
-type SecurityIssue = {
-  type: 'bad' | 'warn' | 'good'
-  text: string
-}
-
-// ── Tipe penjelasan SHAP ───────────────────────────────────
-type ShapContribution = {
-  feature:   string
-  value:     number
+// ── Kontribusi satu fitur terhadap prediksi SHAP ───────────
+export interface ShapContribution {
+  feature: string
+  feature_label: string     // label Bahasa Indonesia dari backend
+  value: number
   direction: 'supports' | 'opposes'
 }
 
-type ShapResult = {
-  label:         StrengthLevel
-  confidence:    number
+// ── Hasil penjelasan SHAP ───────────────────────────────────
+export interface ShapResult {
+  label: StrengthLevel
+  confidence: number
   probabilities: Record<StrengthLevel, number>
   contributions: ShapContribution[]
+}
+
+// ── Hasil lengkap analisa — dikembalikan ke UI ─────────────
+export interface PasswordCheckResult {
+  score: number              // 0-100 (titik tengah label ML — tidak ditampilkan numerik di ResultCard)
+  state: StrengthLevel
+  levelText: string          // "WEAK SECURITY LEVEL" dll
 }
 ```
 
@@ -392,7 +340,7 @@ type ShapResult = {
 |---|---|---|
 | `VITE_API_URL` | `http://localhost:8000` | Python ML backend base URL |
 | `MODEL_PATH` | `model/password_classifier_structural.pkl` | Path model dari dalam folder `backend/` |
-| `ROCKYOU_PATH` | `../dataset/rockyou.txt` | Path rockyou.txt relatif terhadap `backend/` |
+| `ROCKYOU_PATH` | `dataset/rockyou.txt` | Path rockyou.txt relatif terhadap `backend/` |
 
 ---
 
@@ -421,14 +369,18 @@ uvicorn main:app --reload --port 8000
 
 - `analyzePassword()` adalah async karena melakukan network request ke backend
 - `fetchShapExplanation()` adalah async dan hanya dipanggil saat user menekan tombol
-- Jika backend mati, analisis fallback ke rule-based otomatis (label mungkin berbeda)
-- SHAP tidak tersedia saat fallback rule-based aktif (endpoint /shap butuh backend)
-- Score numerik (0–100) di ResultCard adalah titik tengah dari label ML
-  (weak=20, moderate=55, strong=85) — bukan output langsung model
-- Metrics (entropy/diversity/pattern) di SecurityBreakdown dihitung rule-based lokal
-- Model output `medium` di-map ke `moderate` di backend untuk konsistensi frontend
+- Field `score` (0–100) pada response `/analyze` adalah titik tengah dari
+  label ML (weak=20, medium=55, strong=85) — bukan output langsung model.
+  ResultCard TIDAK menampilkan `score` secara numerik; ring memakai
+  posisi arc tetap berdasarkan `state` saja.
 - TreeExplainer dibangun sekali saat startup; `shap` adalah dependency berat
   (jangan gunakan serverless/cold-start untuk backend ini)
 - Backend memuat `rockyou.txt` (~14M passwords) ke memory saat startup —
   wajar memakan beberapa detik; jika file tidak ada, fitur rockyou bernilai 0
   dan prediksi akan bergeser tanpa error (fingerprint di payload akan mendeteksi ini)
+- Frontend tidak memiliki fallback rule-based — jika backend mati, error
+  dilempar ke pemanggil dan ditampilkan sebagai pesan
+  "Backend ML tidak tersedia. Pastikan server berjalan."
+- Label fitur Bahasa Indonesia dikelola di backend (`_FEATURE_LABELS`
+  di main.py) — frontend TIDAK boleh punya dictionary terjemahan
+  fitur sendiri; render field `feature_label` dari response /shap.
