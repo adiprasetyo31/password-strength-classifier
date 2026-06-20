@@ -1,11 +1,3 @@
-# CLAUDE.md — Obsidian Vault (Skripsi)
-
-> **AI Instruction**: If my prompt or instruction is ambiguous, ask first before coding. Do not make assumptions about intent — clarify scope, design, or behavior questions upfront. Keep responses concise and focused on the exact task scope.
->
-> After every change or addition, always commit to GitHub before continuing.
-
----
-
 ## Project Overview
 
 **Name**: Obsidian Vault
