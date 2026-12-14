@@ -341,6 +341,7 @@ export interface PasswordCheckResult {
 | `VITE_API_URL` | `http://localhost:8000` | Python ML backend base URL |
 | `MODEL_PATH` | `model/password_classifier_structural.pkl` | Path model dari dalam folder `backend/` |
 | `ROCKYOU_PATH` | `dataset/rockyou.txt` | Path rockyou.txt relatif terhadap `backend/` |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Origin yang diizinkan CORS (pisahkan koma); set ke domain frontend saat deploy |
 
 ---
 

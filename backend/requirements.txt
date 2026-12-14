@@ -11,3 +11,6 @@ joblib==1.4.2
 seaborn
 matplotlib
 shap
+# Dev / test
+pytest
+httpx
