@@ -23,7 +23,7 @@ import pandas as pd
 import shap
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from features import extract_features, load_rockyou, FEATURE_VERSION
 
@@ -199,11 +199,19 @@ async def _lifespan(app: FastAPI):
 # ── FastAPI app ────────────────────────────────────────────────────────────────
 app = FastAPI(title="Obsidian Vault API", lifespan=_lifespan)
 
+# Tujuan : Hanya origin frontend yang dikenal boleh memanggil API dari browser.
+# Alasan : allow_origins=["*"] membuat situs mana pun bisa memakai API ini.
+#          Saat deploy, set ALLOWED_ORIGINS="https://domain-frontend.com"
+#          (pisahkan dengan koma jika lebih dari satu).
+ALLOWED_ORIGINS = os.getenv(
+    "ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # Batasi di production
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -211,7 +219,9 @@ app.add_middleware(
 class PasswordRequest(BaseModel):
     # PENTING: password TIDAK boleh di-strip/dinormalisasi di lapisan mana pun
     # (frontend, pydantic, endpoint) — " secret " != "secret".
-    password: str
+    # max_length: tolak body raksasa sebelum diproses (fitur hanya memakai
+    # 100 karakter pertama, jadi batas 1000 tidak mengubah hasil prediksi).
+    password: str = Field(max_length=1000)
 
 class AnalyzeResponse(BaseModel):
     score:     int
