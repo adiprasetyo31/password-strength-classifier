@@ -18,6 +18,7 @@
 #   kata+tahun, mis. mauricio1973 / 1988ponce).
 # ──────────────────────────────────────────────────────────────────────────────
 
+import hashlib
 import re
 import string
 import numpy as np
@@ -30,7 +31,34 @@ FEATURE_VERSION = "v5-year-corematch"
 # Set ini dipakai oleh extract_features() untuk fitur in_rockyou,
 # rockyou_base_match, dan rockyou_core_match.
 # Di-populate oleh load_rockyou() di main.py saat startup.
-ROCKYOU: set[str] = set()
+def _hash64(word: str) -> bytes:
+    """
+    Tujuan : Hash 8 byte yang stabil untuk satu kata (bukan hash() bawaan
+             Python, yang diacak per proses).
+    Alasan : surrogatepass agar input JSON berisi surrogate tunggal tidak error.
+    """
+    return hashlib.blake2b(word.encode("utf-8", "surrogatepass"), digest_size=8).digest()
+
+
+class _HashedSet:
+    """
+    Tujuan : Pengganti set[str] untuk ROCKYOU — mendukung `x in ROCKYOU`
+             dan len() dengan array hash uint64 terurut (binary search).
+    """
+
+    def __init__(self, hashes: np.ndarray):
+        self._hashes = hashes  # uint64 unik dan terurut (hasil np.unique)
+
+    def __len__(self) -> int:
+        return len(self._hashes)
+
+    def __contains__(self, word: str) -> bool:
+        h = np.frombuffer(_hash64(word), dtype="<u8")[0]
+        i = np.searchsorted(self._hashes, h)
+        return bool(i < len(self._hashes) and self._hashes[i] == h)
+
+
+ROCKYOU: "set[str] | _HashedSet" = set()
 
 
 def load_rockyou(path: str) -> int:
@@ -44,8 +72,17 @@ def load_rockyou(path: str) -> int:
     """
     global ROCKYOU
     try:
+        # Alasan bentuk data: set berisi 13,8 juta str memakan ~1,4 GB RAM,
+        # tidak muat di hosting murah. Hash 64-bit (8 byte/entri, ~110 MB)
+        # memberi hasil membership identik; peluang tabrakan hash
+        # ~13,8 juta / 2^64 ≈ 1e-12 per query, jadi model tidak perlu dilatih ulang.
+        digests = bytearray()
         with open(path, encoding="latin-1", errors="ignore") as f:
-            ROCKYOU = {line.strip().lower() for line in f if line.strip()}
+            for line in f:
+                word = line.strip()
+                if word:
+                    digests += _hash64(word.lower())
+        ROCKYOU = _HashedSet(np.unique(np.frombuffer(digests, dtype="<u8")))
         return len(ROCKYOU)
     except FileNotFoundError:
         # Fitur rockyou akan bernilai 0 dan prediksi akan bergeser —
