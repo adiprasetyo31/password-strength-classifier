@@ -64,6 +64,24 @@ The trained model (`backend/model/*.pkl`) and `rockyou.txt` are not committed (s
 | `MODEL_PATH` | `model/password_classifier_structural.pkl` | Model payload path |
 | `ROCKYOU_PATH` | `dataset/rockyou.txt` | Leaked-password list path |
 
+## Deploy
+
+**Backend → Fly.io** (Docker, needs ~1 GB RAM). Put the trained model in `backend/model/` and `rockyou.txt` in `backend/dataset/` first — they are not in git, but the Docker build picks them up from your local folder.
+
+```bash
+cd backend
+fly launch --no-deploy            # detects the Dockerfile; choose a region near your users
+fly scale memory 1024             # see "RAM" below
+fly secrets set ALLOWED_ORIGINS=https://<your-frontend>.vercel.app
+fly deploy
+```
+
+`fly launch` turns on auto-stop by default: the machine sleeps when idle, and the first request after that waits ~10–20 s while the model and RockYou load (the frontend timeout is 30 s for this). To keep it always on instead, set `auto_stop_machines = 'off'` and `min_machines_running = 1` in the generated `fly.toml` (costs the full monthly machine price).
+
+**Frontend → Vercel**: import the repo, framework preset *Vite*, and set `VITE_API_URL=https://<your-backend>.fly.dev`.
+
+**RAM**: measured with a placeholder model, the backend uses ~525 MB steady and ~630 MB at startup peak. Add roughly the size of your `.pkl` file on top. Under ~350 MB → 1 GB machine; larger → 2 GB.
+
 ## More detail
 
 - [`DOKUMENTASI_EKSPERIMEN.md`](DOKUMENTASI_EKSPERIMEN.md) — full experiment log (data, features, model comparison, thresholds), in Indonesian.
