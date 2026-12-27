@@ -2,10 +2,12 @@ import axios from 'axios'
 
 // ── api ───────────────────────────────────────────────────
 // Tujuan: instance Axios yang dikonfigurasi untuk berkomunikasi dengan
-//         Python ML backend, dengan timeout 5 detik dan error interceptor
+//         Python ML backend, dengan timeout 30 detik dan error interceptor
+// Alasan: backend yang di-deploy dengan auto-stop butuh ~10-20 detik untuk
+//         bangun (memuat model + rockyou); 5 detik membuat request pertama gagal
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL ?? 'http://localhost:8000',
-  timeout: 5000,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },

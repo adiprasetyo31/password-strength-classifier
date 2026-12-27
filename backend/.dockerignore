@@ -1,0 +1,9 @@
+.venv
+__pycache__
+.pytest_cache
+.vscode
+*.ipynb
+_nb_dump.txt
+# Dataset training tidak dibutuhkan saat serving, kecuali rockyou.txt
+dataset/*
+!dataset/rockyou.txt

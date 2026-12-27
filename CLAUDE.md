@@ -296,7 +296,7 @@ npm run build   # TypeScript check harus pass
 - [x] Navbar minimal: logo saja, tanpa nav link
 
 ### Infrastructure
-- [x] Axios client: timeout 5s + error interceptor
+- [x] Axios client: timeout 30s (cukup untuk cold start backend) + error interceptor
 - [x] `VITE_API_URL` env var support
 - [x] ESLint + TypeScript strict — 0 errors, 0 warnings
 
